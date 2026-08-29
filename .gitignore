@@ -3,3 +3,5 @@
 /test/
 /obj/
 /bin/
+/include/gettext/
+/include/SDL2/
