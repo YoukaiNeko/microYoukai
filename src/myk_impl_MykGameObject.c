@@ -8,10 +8,7 @@
 #include <stdlib.h>   // calloc, free
 #include <string.h>   // strdup
 
-
-/* Global head of the game object list (as in original code) */
-myk_game_objects GLOBAL_MYKGAMEOBJ_HEAD;
-
+#define SELF MykGameObject* self
 /* ---------- Position setters ---------- */
 static void impl_mykGameObjectSetPosX(SELF, double newX) {
     if (self) self->_posX = newX;
@@ -54,11 +51,17 @@ static int impl_mykGameObjectAddTexture(SELF, myk_game_textures* newTexture) {
     return -1;   /* not implemented yet */
 }
 
+#undef SELF
+
 /* ---------- Constructor ---------- */
 MykGameObject* newMykGameObject(const char* name, const char* texturesImgPath) {
     MykGameObject* obj = calloc(1, sizeof(MykGameObject));
     myk_game_textures* node = NULL;
     if (!obj) goto FAILED;
+
+    obj->_child = NULL;
+    obj->_parent = NULL;
+
     /* Name is mandatory; return NULL if missing */
     if (!name) goto FAILED;
     obj->_name = strdup(name);
@@ -89,6 +92,14 @@ MykGameObject* newMykGameObject(const char* name, const char* texturesImgPath) {
     obj->setTexture      = impl_mykGameObjectSetTexture;
     obj->addTexture      = impl_mykGameObjectAddTexture;
 
+    myk_game_objects* p_new = calloc(1, sizeof(myk_game_objects));
+    if (!p_new) goto FAILED;
+    GLOBAL_P_MKYGAMEOBJ_TAIL->next = p_new;
+    p_new->data = obj;
+    p_new->prev = GLOBAL_P_MKYGAMEOBJ_TAIL;
+    p_new->next = NULL;
+    GLOBAL_P_MKYGAMEOBJ_TAIL = GLOBAL_P_MKYGAMEOBJ_TAIL->next;
+
     return obj;
 
     FAILED:
@@ -103,4 +114,18 @@ MykGameObject* newMykGameObject(const char* name, const char* texturesImgPath) {
     }
 
     return NULL;
+}
+
+void delMykGameObject(MykGameObject* mykGameObject) {
+    if (!mykGameObject) return;
+    free(mykGameObject->_name);
+    myk_game_textures* node = mykGameObject->_textures_head;
+    while (node) {
+        myk_game_textures* next = node->next;
+        free(node->name);
+        free(node->imgPath);
+        free(node);
+        node = next;
+    }
+    free(mykGameObject);
 }

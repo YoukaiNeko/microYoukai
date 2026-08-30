@@ -13,7 +13,7 @@
 static SDL_Window* myk_window = NULL;
 static SDL_Renderer* myk_renderer = NULL;
 
-static int _myk_gfx_init() {
+static int myk_gfx_init() {
     /////////////////////////////////////////////////////////////
     //             INIT MK_WINDOW AND MK_RENDERER              //
     /////////////////////////////////////////////////////////////
@@ -41,13 +41,13 @@ static int _myk_gfx_init() {
     return 0;
 
     ERRCLEAN:
-        printf("an error in __myk_gfx_init(): %s\n", SDL_GetError());
+        printf("an error in myk_gfx_init(): %s\n", SDL_GetError());
         SDL_DestroyRenderer(myk_renderer);
         SDL_DestroyWindow(myk_window);
         return -1;
 }
 
-static int _myk_main_window_loop() {
+static int myk_main_window_loop() {
     int running = 1;
     SDL_Event event;
     while (running) {
@@ -64,6 +64,11 @@ static int _myk_main_window_loop() {
 }
 
 int myk_start() {
-    if (_myk_gfx_init()) return -1;
-    return _myk_main_window_loop();
+    if (myk_gfx_init()) return -1;
+    return myk_main_window_loop();
+}
+
+void myk_quit() {
+    FREE_GLOBAL_MYKGAMEOBJ_LINKEDLIST();
+    SDL_Quit();
 }
