@@ -18,7 +18,7 @@
  * 内部工具
  * -------------------------------------------------------------------------- */
 
-/* R5：名字拷贝用，不依赖 strdup（C89 / 老 MinGW 也可用） */
+/* R5：名字拷贝用，不依赖 strdup（C89） */
 static char* my_strdup(const char* s) {
     size_t len;
     char* copy;
@@ -68,28 +68,28 @@ static int my_object_is_ancestor(const my_object* ancestor, const my_object* nod
 }
 
 /* R6：最后一个引用释放时调用；派生类型可接 ops->release 做自己的清理 */
-static void my_object_release(my_object* obj) {
-    if (obj->ops != NULL && obj->ops->release != NULL) {
-        obj->ops->release(obj);          /* 约定：release 必须释放整块内存 */
+static void my_object_release(my_object* self) {
+    if (self->ops != NULL && self->ops->release != NULL) {
+        self->ops->release(self);          /* 约定：release 必须释放整块内存 */
         return;
     }
-    my_object_free(obj);                 /* 没有 release 就按根对象回收 */
+    my_object_free(self);                 /* 没有 release 就按根对象回收 */
 }
 
 /* --------------------------------------------------------------------------
  * R2：有效性检查
  * -------------------------------------------------------------------------- */
-int my_object_valid(const my_object* obj) {
-    return obj != NULL && obj->magic == MY_OBJECT_MAGIC;
+int my_object_valid(const my_object* self) {
+    return self != NULL && self->magic == MY_OBJECT_MAGIC;
 }
 
 /* --------------------------------------------------------------------------
  * R4：两阶段构造
  * -------------------------------------------------------------------------- */
-int my_object_init(my_object* obj, const my_object_ops* ops, const char* name) {
+int my_object_init(my_object* self, const my_object_ops* ops, const char* name) {
     char* copy;
 
-    if (obj == NULL) {
+    if (self == NULL) {
         return MY_EINVAL;
     }
 
@@ -98,109 +98,109 @@ int my_object_init(my_object* obj, const my_object_ops* ops, const char* name) {
         return MY_ENOMEM;
     }
 
-    obj->magic        = MY_OBJECT_MAGIC;
-    obj->ref.count    = 1;               /* 调用者持有一个引用 */
-    obj->ops          = ops;
-    obj->name         = copy;
-    obj->parent       = NULL;
-    obj->private_data = NULL;
-    obj->flags        = 0;
+    self->magic        = MY_OBJECT_MAGIC;
+    self->ref.count    = 1;               /* 调用者持有一个引用 */
+    self->ops          = ops;
+    self->name         = copy;
+    self->parent       = NULL;
+    self->private_data = NULL;
+    self->flags        = 0;
 
-    my_list_init(&obj->children);
-    my_list_init(&obj->sibling);
+    my_list_init(&self->children);
+    my_list_init(&self->sibling);
 
     return MY_OK;
 }
 
 my_object* my_object_new(const my_object_ops* ops, const char* name) {
-    my_object* obj = (my_object*)malloc(sizeof(*obj));
+    my_object* self = (my_object*)malloc(sizeof(*self));
 
-    if (obj == NULL) {
+    if (self == NULL) {
         return NULL;
     }
-    if (my_object_init(obj, ops, name) != MY_OK) {
-        free(obj);
+    if (my_object_init(self, ops, name) != MY_OK) {
+        free(self);
         return NULL;
     }
-    return obj;
+    return self;
 }
 
 /* --------------------------------------------------------------------------
  * R6：引用计数
  * -------------------------------------------------------------------------- */
-void my_object_get(my_object* obj) {
-    if (!my_object_valid(obj)) {
+void my_object_get(my_object* self) {
+    if (!my_object_valid(self)) {
         return;
     }
-    obj->ref.count++;
+    self->ref.count++;
 }
 
-void my_object_put(my_object* obj) {
-    if (!my_object_valid(obj)) {
+void my_object_put(my_object* self) {
+    if (!my_object_valid(self)) {
         return;
     }
-    if (obj->ref.count <= 0) {
+    if (self->ref.count <= 0) {
         fprintf(stderr, "[my_object] put() on zero refcount: %s\n",
-                obj->name != NULL ? obj->name : "(null)");
+                self->name != NULL ? self->name : "(null)");
         return;
     }
 
-    if (--obj->ref.count > 0) {
+    if (--self->ref.count > 0) {
         return;
     }
 
     /* R8：正常路径应先 destroy / del_child；这里做兜底清理并提示误用 */
-    if (!my_list_empty(&obj->children)) {
+    if (!my_list_empty(&self->children)) {
         fprintf(stderr, "[my_object] put() on object with children: %s\n",
-                obj->name != NULL ? obj->name : "(null)");
-        while (!my_list_empty(&obj->children)) {
-            my_object_destroy(my_object_from_sibling(obj->children.next));
+                self->name != NULL ? self->name : "(null)");
+        while (!my_list_empty(&self->children)) {
+            my_object_destroy(my_object_from_sibling(self->children.next));
         }
     }
-    if (obj->parent != NULL) {
+    if (self->parent != NULL) {
         fprintf(stderr, "[my_object] put() on attached object: %s\n",
-                obj->name != NULL ? obj->name : "(null)");
-        my_list_del(&obj->sibling);
-        obj->parent = NULL;
+                self->name != NULL ? self->name : "(null)");
+        my_list_del(&self->sibling);
+        self->parent = NULL;
     }
 
-    my_object_release(obj);
+    my_object_release(self);
 }
 
 /* --------------------------------------------------------------------------
  * R6 辅助：供派生类型的 ops->release 复用（释放名字 + 对象本体）
  * -------------------------------------------------------------------------- */
-void my_object_free(my_object* obj) {
-    if (obj == NULL) {
+void my_object_free(my_object* self) {
+    if (self == NULL) {
         return;
     }
-    free(obj->name);
-    obj->name  = NULL;
-    obj->magic = 0;                      /* R2：释放后立即失效，便于抓悬垂指针 */
-    free(obj);
+    free(self->name);
+    self->name  = NULL;
+    self->magic = 0;                      /* R2：释放后立即失效，便于抓悬垂指针 */
+    free(self);
 }
 
 /* --------------------------------------------------------------------------
  * R8：销毁整棵子树
  * -------------------------------------------------------------------------- */
-void my_object_destroy(my_object* obj) {
-    if (!my_object_valid(obj)) {
+void my_object_destroy(my_object* self) {
+    if (!my_object_valid(self)) {
         return;
     }
 
     /* 深度优先：先清空自己持有的子节点，每个子节点都会被 del_child 掉一次 put */
-    while (!my_list_empty(&obj->children)) {
-        my_object *child = my_object_from_sibling(obj->children.next);
+    while (!my_list_empty(&self->children)) {
+        my_object *child = my_object_from_sibling(self->children.next);
         my_object_destroy(child);
     }
 
     /* 再解除与父节点的关系（del_child 内部会对自己 put 一次） */
-    if (obj->parent != NULL) {
-        (void)my_object_del_child(obj);
+    if (self->parent != NULL) {
+        (void)my_object_del_child(self);
         return;
     }
 
-    my_object_put(obj);
+    my_object_put(self);
 }
 
 /* --------------------------------------------------------------------------
@@ -250,54 +250,54 @@ int my_object_del_child(my_object* child) {
     return MY_OK;
 }
 
-int my_object_activate(my_object* obj) {
+int my_object_activate(my_object* self) {
     int ret;
 
-    if (!my_object_valid(obj)) {
+    if (!my_object_valid(self)) {
         return MY_EINVAL;
     }
-    if (obj->flags & MY_OBJ_F_INITED) {
+    if (self->flags & MY_OBJ_F_INITED) {
         return MY_OK;                     /* 幂等：只执行一次 */
     }
-    if (obj->ops == NULL || obj->ops->init == NULL) {
-        obj->flags |= MY_OBJ_F_INITED;
+    if (self->ops == NULL || self->ops->init == NULL) {
+        self->flags |= MY_OBJ_F_INITED;
         return MY_OK;
     }
 
-    obj->flags |= MY_OBJ_F_INITED;        /* 先置位，防止 init 里重入递归 */
-    ret = obj->ops->init(obj);
+    self->flags |= MY_OBJ_F_INITED;        /* 先置位，防止 init 里重入递归 */
+    ret = self->ops->init(self);
     if (ret != MY_OK) {
-        obj->flags &= ~MY_OBJ_F_INITED;
+        self->flags &= ~MY_OBJ_F_INITED;
         return ret;
     }
     return MY_OK;
 }
 
-my_object* my_object_first_child(const my_object* obj) {
-    if (!my_object_valid(obj) || my_list_empty(&obj->children)) {
+my_object* my_object_first_child(const my_object* self) {
+    if (!my_object_valid(self) || my_list_empty(&self->children)) {
         return NULL;
     }
-    return my_object_from_sibling(obj->children.next);
+    return my_object_from_sibling(self->children.next);
 }
 
-my_object* my_object_next_sibling(const my_object* obj) {
-    if (!my_object_valid(obj) || obj->parent == NULL) {
+my_object* my_object_next_sibling(const my_object* self) {
+    if (!my_object_valid(self) || self->parent == NULL) {
         return NULL;
     }
-    if (obj->sibling.next == &obj->parent->children) {
+    if (self->sibling.next == &self->parent->children) {
         return NULL;
     }
-    return my_object_from_sibling(obj->sibling.next);
+    return my_object_from_sibling(self->sibling.next);
 }
 
-int my_object_child_count(const my_object* obj) {
+int my_object_child_count(const my_object* self) {
     const my_list_head* node;
     int count = 0;
 
-    if (!my_object_valid(obj)) {
+    if (!my_object_valid(self)) {
         return 0;
     }
-    for (node = obj->children.next; node != &obj->children; node = node->next) {
+    for (node = self->children.next; node != &self->children; node = node->next) {
         count++;
     }
     return count;
@@ -306,10 +306,10 @@ int my_object_child_count(const my_object* obj) {
 /* --------------------------------------------------------------------------
  * 属性
  * -------------------------------------------------------------------------- */
-int my_object_set_name(my_object* obj, const char* name) {
+int my_object_set_name(my_object* self, const char* name) {
     char *copy;
 
-    if (!my_object_valid(obj)) {
+    if (!my_object_valid(self)) {
         return MY_EINVAL;
     }
 
@@ -318,44 +318,44 @@ int my_object_set_name(my_object* obj, const char* name) {
         return MY_ENOMEM;
     }
 
-    free(obj->name);
-    obj->name = copy;
+    free(self->name);
+    self->name = copy;
     return MY_OK;
 }
 
-const char* my_object_name(const my_object* obj) {
-    return my_object_valid(obj) ? obj->name : NULL;
+const char* my_object_name(const my_object* self) {
+    return my_object_valid(self) ? self->name : NULL;
 }
 
-my_object* my_object_parent(const my_object* obj) {
-    return my_object_valid(obj) ? obj->parent : NULL;
+my_object* my_object_parent(const my_object* self) {
+    return my_object_valid(self) ? self->parent : NULL;
 }
 
-int my_object_set_private(my_object* obj, void* data) {
-    if (!my_object_valid(obj)) {
+int my_object_set_private(my_object* self, void* data) {
+    if (!my_object_valid(self)) {
         return MY_EINVAL;
     }
-    obj->private_data = data;
+    self->private_data = data;
     return MY_OK;
 }
 
-void* my_object_private(const my_object* obj) {
-    return my_object_valid(obj) ? obj->private_data : NULL;
+void* my_object_private(const my_object* self) {
+    return my_object_valid(self) ? self->private_data : NULL;
 }
 
 /* --------------------------------------------------------------------------
  * R10：回调分发
  * -------------------------------------------------------------------------- */
-int my_object_flush(my_object* obj, float delta) {
-    if (!my_object_valid(obj) || obj->ops == NULL || obj->ops->flush == NULL) {
+int my_object_flush(my_object* self, float delta) {
+    if (!my_object_valid(self) || self->ops == NULL || self->ops->flush == NULL) {
         return MY_OK;
     }
-    return obj->ops->flush(obj, delta);
+    return self->ops->flush(self, delta);
 }
 
-void my_object_render(my_object* obj) {
-    if (!my_object_valid(obj) || obj->ops == NULL || obj->ops->render == NULL) {
+void my_object_render(my_object* self) {
+    if (!my_object_valid(self) || self->ops == NULL || self->ops->render == NULL) {
         return;
     }
-    obj->ops->render(obj);
+    self->ops->render(self);
 }

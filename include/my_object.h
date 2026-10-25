@@ -155,23 +155,23 @@ my_object* my_object_new(const my_object_ops* ops, const char* name);
 
 /* R4 两阶段构造的第一步：只填字段，不分配、不调用 ops->init。
  * 供内嵌在更大结构体里（或静态分配）的对象使用；返回错误码 */
-int my_object_init(my_object* obj, const my_object_ops* ops, const char* name);
+int my_object_init(my_object* self, const my_object_ops* ops, const char* name);
 
 /* R6：增加引用 */
-void my_object_get(my_object* obj);
+void my_object_get(my_object* self);
 
 /* R6：减少引用，归零时调 ops->release。
  * R8：对象仍有 parent 或仍有 children 时属于误用（调试期会告警并清理） */
-void my_object_put(my_object* obj);
+void my_object_put(my_object* self);
 
 /* R8：销毁整棵子树 —— 深度优先销毁所有子节点，再解除与父节点的关系并 put */
-void my_object_destroy(my_object* obj);
+void my_object_destroy(my_object* self);
 
 /* R6 辅助：释放名字与对象自身，供派生类型的 ops->release 复用 */
-void my_object_free(my_object* obj);
+void my_object_free(my_object* self);
 
 /* R2 辅助：magic 是否有效（供派生类型强转前检查） */
-int my_object_valid(const my_object* obj);
+int my_object_valid(const my_object* self);
 
 /* ==========================================================================
  * 场景树
@@ -185,28 +185,28 @@ int my_object_add_child(my_object* parent, my_object* child);
 int my_object_del_child(my_object* child);
 
 /* 首次挂载时执行 ops->init，幂等（引擎的 set_root 也调用它） */
-int my_object_activate(my_object* obj);
+int my_object_activate(my_object* self);
 
 /* 遍历：同层按添加顺序。空树返回 NULL */
-my_object *my_object_first_child(const my_object* obj);
-my_object *my_object_next_sibling(const my_object* obj);
-int        my_object_child_count(const my_object* obj);
+my_object *my_object_first_child(const my_object* self);
+my_object *my_object_next_sibling(const my_object* self);
+int        my_object_child_count(const my_object* self);
 
 /* ==========================================================================
  * 属性
  * ========================================================================== */
 
 /* R5：拷贝名字；传 NULL 表示清空 */
-int         my_object_set_name(my_object* obj, const char* name);
-const char *my_object_name(const my_object* obj);
-my_object  *my_object_parent(const my_object* obj);
-int         my_object_set_private(my_object* obj, void* data);
-void       *my_object_private(const my_object* obj);
+int         my_object_set_name(my_object* self, const char* name);
+const char *my_object_name(const my_object* self);
+my_object  *my_object_parent(const my_object* self);
+int         my_object_set_private(my_object* self, void* data);
+void       *my_object_private(const my_object* self);
 
 /* ==========================================================================
  * 回调分发（引擎遍历时调用；对象为空或无对应 ops 时安全返回 MY_OK）
  * ========================================================================== */
-int  my_object_flush(my_object* obj, float delta);
-void my_object_render(my_object* obj);
+int  my_object_flush(my_object* self, float delta);
+void my_object_render(my_object* self);
 
 #endif /* MICRO_YOUKAI_MY_OBJECT_H */

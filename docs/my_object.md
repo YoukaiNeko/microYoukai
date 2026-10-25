@@ -70,8 +70,8 @@ typedef struct my_sprite {
 } my_sprite;
 
 /* 向下转型：container_of + magic 校验 */
-static my_sprite* my_sprite_of(my_object* obj) {
-    my_sprite* s = MY_CONTAINER_OF(obj, my_sprite, base);
+static my_sprite* my_sprite_of(my_object* self) {
+    my_sprite* s = MY_CONTAINER_OF(self, my_sprite, base);
     if (s->magic != MY_SPRITE_MAGIC) {
         fprintf(stderr, "my_sprite_of: not a my_sprite\n");
         abort();
@@ -252,15 +252,15 @@ typedef struct my_window {
 于是：
 
 ```c
-my_window* win = ...;
-my_object* obj = (my_object*)win;             /* 向上转型：零成本，偏移 0 */
+my_window* window = ...;
+my_object* self = (my_object*)window;         /* 向上转型：零成本，偏移 0 */
 ```
 
 向下转型要逐层 `container_of`，因为每一层"知道"的只是自己的直接基类：
 
 ```c
-static my_window* my_window_of(my_object* obj) {
-    my_game_obj* g = MY_CONTAINER_OF(obj, my_game_obj, base);
+static my_window* my_window_of(my_object* self) {
+    my_game_obj* g = MY_CONTAINER_OF(self, my_game_obj, base);
     return MY_CONTAINER_OF(g, my_window, base);
 }
 ```
@@ -292,11 +292,11 @@ struct my_object_ops {
 
 ### 4.0 三条 API 风格（先看这个，能省掉一半疑问）
 
-1. **公开结构体的普通字段不写 getter** —— 结构体就是 ABI，直接读 `obj->width`、`win->pixel_width`。只为"读一个字段"而加函数是多余的间接层。
+1. **公开结构体的普通字段不写 getter** —— 结构体就是 ABI，直接读 `self->width`、`self->pixel_width`。只为"读一个字段"而加函数是多余的间接层。
 2. **要计算或有副作用的才提供函数** —— 例如 `my_window_ppm()`（像素宽/视口宽）、`my_window_view_height()`（按宽高比推导）、`my_window_pixel_to_world()`（换算）。
 3. **只有"多个结果 + 错误码"同时需要时才用出参** —— C 只能返回一个值，状态码占掉返回值后，其余结果走指针，且允许传 `NULL` 表示不关心。
 
-> 反例（已删除）：`int my_window_pixel_size(win, int* w, int* h)` —— 它只是把 `win->pixel_width/height` 拷出来，违反第 1 条。
+> 反例（已删除）：`int my_window_pixel_size(self, int* w, int* h)` —— 它只是把 `self->pixel_width/height` 拷出来，违反第 1 条。
 
 返回值一律 `int` + 负 errno（R9）：
 
@@ -313,17 +313,17 @@ struct my_object_ops {
 | 函数 | 说明 |
 |---|---|
 | `my_object* my_object_new(const my_object_ops* ops, const char* name)` | 分配 + 初始化，`ref = 1`；`ops` 可为 `NULL`（纯容器）；`name` 会被拷贝，可为 `NULL`；失败返回 `NULL` |
-| `int my_object_init(my_object* obj, const my_object_ops* ops, const char* name)` | 两阶段构造的第一步：只填字段，**不调用** `ops->init`。用于静态分配或内嵌在更大结构体里的对象 |
-| `void my_object_free(my_object* obj)` | 释放 `name` 与对象本体，并把 `magic` 清零。**供 `ops->release` 复用**，不要对已挂载的对象直接调 |
-| `void my_object_destroy(my_object* obj)` | 深度优先销毁整棵子树；有父节点时改为 detach + `put`；`NULL` 安全 |
-| `int my_object_valid(const my_object* obj)` | `magic` 是否有效，`NULL` 返回 0 |
+| `int my_object_init(my_object* self, const my_object_ops* ops, const char* name)` | 两阶段构造的第一步：只填字段，**不调用** `ops->init`。用于静态分配或内嵌在更大结构体里的对象 |
+| `void my_object_free(my_object* self)` | 释放 `name` 与对象本体，并把 `magic` 清零。**供 `ops->release` 复用**，不要对已挂载的对象直接调 |
+| `void my_object_destroy(my_object* self)` | 深度优先销毁整棵子树；有父节点时改为 detach + `put`；`NULL` 安全 |
+| `int my_object_valid(const my_object* self)` | `magic` 是否有效，`NULL` 返回 0 |
 
 ### 4.2 引用计数
 
 | 函数 | 说明 |
 |---|---|
-| `void my_object_get(my_object* obj)` | 引用 +1 |
-| `void my_object_put(my_object* obj)` | 引用 -1；归零时调 `ops->release`（没有则 `my_object_free`） |
+| `void my_object_get(my_object* self)` | 引用 +1 |
+| `void my_object_put(my_object* self)` | 引用 -1；归零时调 `ops->release`（没有则 `my_object_free`） |
 
 > 引用归零时若对象仍有 children 或 parent，`put` 会往 `stderr` 打告警并强制清理——**这是兜底，不是正常路径**，正常路径用 `destroy` / `del_child`。
 
@@ -333,27 +333,27 @@ struct my_object_ops {
 |---|---|
 | `int my_object_add_child(my_object* parent, my_object* child)` | 追加到同层末尾；成功即**转移所有权**并执行 `child->ops->init`（幂等）。错误：`MY_EINVAL`（空/自己挂自己/成环）、`MY_EBUSY`（已挂载）、或 `init` 的返回值（失败会回滚成未挂载） |
 | `int my_object_del_child(my_object* child)` | 从父节点摘下并 `put` 一次；`MY_EINVAL` 表示没有父节点 |
-| `int my_object_activate(my_object* obj)` | 幂等执行 `ops->init`。根节点（没有父）必须自己调 |
-| `my_object* my_object_first_child(const my_object* obj)` | 第一个子节点，空树返回 `NULL` |
-| `my_object* my_object_next_sibling(const my_object* obj)` | 下一个兄弟，末尾返回 `NULL` |
-| `int my_object_child_count(const my_object* obj)` | 子节点数量 |
+| `int my_object_activate(my_object* self)` | 幂等执行 `ops->init`。根节点（没有父）必须自己调 |
+| `my_object* my_object_first_child(const my_object* self)` | 第一个子节点，空树返回 `NULL` |
+| `my_object* my_object_next_sibling(const my_object* self)` | 下一个兄弟，末尾返回 `NULL` |
+| `int my_object_child_count(const my_object* self)` | 子节点数量 |
 
 ### 4.4 属性
 
 | 函数 | 说明 |
 |---|---|
-| `int my_object_set_name(my_object* obj, const char* name)` | 拷贝替换；`NULL` 表示清空；失败 `MY_ENOMEM` |
-| `const char* my_object_name(const my_object* obj)` | 取名字，可能为 `NULL` |
-| `my_object* my_object_parent(const my_object* obj)` | 父节点，可能为 `NULL` |
-| `int my_object_set_private(my_object* obj, void* data)` | 挂私有数据（对应内核 `file->private_data`） |
-| `void* my_object_private(const my_object* obj)` | 取私有数据 |
+| `int my_object_set_name(my_object* self, const char* name)` | 拷贝替换；`NULL` 表示清空；失败 `MY_ENOMEM` |
+| `const char* my_object_name(const my_object* self)` | 取名字，可能为 `NULL` |
+| `my_object* my_object_parent(const my_object* self)` | 父节点，可能为 `NULL` |
+| `int my_object_set_private(my_object* self, void* data)` | 挂私有数据（对应内核 `file->private_data`） |
+| `void* my_object_private(const my_object* self)` | 取私有数据 |
 
 ### 4.5 回调分发
 
 | 函数 | 说明 |
 |---|---|
-| `int my_object_flush(my_object* obj, float delta)` | 调 `ops->flush`；无实现时返回 `MY_OK` |
-| `void my_object_render(my_object* obj)` | 调 `ops->render`；无实现时什么也不做 |
+| `int my_object_flush(my_object* self, float delta)` | 调 `ops->flush`；无实现时返回 `MY_OK` |
+| `void my_object_render(my_object* self)` | 调 `ops->render`；无实现时什么也不做 |
 
 ---
 
@@ -372,8 +372,8 @@ typedef struct my_camera {
 
 #define MY_CAMERA_MAGIC 0x43414D52u
 
-static my_camera* my_camera_of(my_object* obj) {
-    my_camera* c = MY_CONTAINER_OF(obj, my_camera, base);
+static my_camera* my_camera_of(my_object* self) {
+    my_camera* c = MY_CONTAINER_OF(self, my_camera, base);
     if (c->magic != MY_CAMERA_MAGIC) {
         abort();
     }

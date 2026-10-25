@@ -312,34 +312,34 @@ static int run_selftest(void) {
 /* ==========================================================================
  * 二、窗口演示（默认）
  * ========================================================================== */
-static void on_close(my_window* win) {
-    (void)win;
+static void on_close(my_window* self) {
+    (void)self;
     printf("[event] close requested\n");
 }
 
-static void on_resize(my_window* win, int pixel_width, int pixel_height) {
+static void on_resize(my_window* self, int pixel_width, int pixel_height) {
     printf("[event] resize %dx%d px -> %.3f x %.3f m (ppm %.2f)\n",
            pixel_width, pixel_height,
-           win->base.width, my_window_view_height(win), my_window_ppm(win));
+           self->base.width, my_window_view_height(self), my_window_ppm(self));
 }
 
-static void on_key(my_window* win, int keycode, int pressed) {
-    (void)win;
+static void on_key(my_window* self, int keycode, int pressed) {
+    (void)self;
     if (pressed) {
         printf("[event] key down sym=%d (%s)\n", keycode,
                SDL_GetKeyName((SDL_Keycode)keycode));
     }
 }
 
-static void on_mouse(my_window* win, double world_x, double world_y,
+static void on_mouse(my_window* self, double world_x, double world_y,
                      int button, int pressed) {
-    (void)win;
+    (void)self;
     printf("[event] mouse %s button=%d world=(%.3f, %.3f) m\n",
            pressed ? "down" : "up", button, world_x, world_y);
 }
 
 /* 画一个带锚点的方块（用世界矩阵，验证父子变换） */
-static void draw_box(my_game_obj* obj, float r, float g, float b) {
+static void draw_box(my_game_obj* self, float r, float g, float b) {
     my_mat2x3 m;
     double hw;
     double hh;
@@ -347,32 +347,32 @@ static void draw_box(my_game_obj* obj, float r, float g, float b) {
     double world[4][2];
     int i;
 
-    if (obj->visible == 0) {
+    if (self->visible == 0) {
         return;
     }
 
-    hw = obj->width * 0.5;
-    hh = obj->height * 0.5;
+    hw = self->width * 0.5;
+    hh = self->height * 0.5;
 
     local[0][0] = -hw; local[0][1] = -hh;
     local[1][0] =  hw; local[1][1] = -hh;
     local[2][0] =  hw; local[2][1] =  hh;
     local[3][0] = -hw; local[3][1] =  hh;
 
-    my_game_obj_world_matrix(obj, &m);
+    my_game_obj_world_matrix(self, &m);
     for (i = 0; i < 4; i++) {
         world[i][0] = m.a * local[i][0] + m.c * local[i][1] + m.e;
         world[i][1] = m.b * local[i][0] + m.d * local[i][1] + m.f;
     }
 
-    glColor4f(r, g, b, (float)obj->alpha);
+    glColor4f(r, g, b, (float)self->alpha);
     glBegin(GL_QUADS);
     for (i = 0; i < 4; i++) {
         glVertex2d(world[i][0], world[i][1]);
     }
     glEnd();
 
-    glColor4f(1.0f, 1.0f, 1.0f, (float)obj->alpha);
+    glColor4f(1.0f, 1.0f, 1.0f, (float)self->alpha);
     glBegin(GL_LINE_LOOP);
     for (i = 0; i < 4; i++) {
         glVertex2d(world[i][0], world[i][1]);
@@ -381,9 +381,9 @@ static void draw_box(my_game_obj* obj, float r, float g, float b) {
 }
 
 /* 米制网格 + 坐标轴：直观看出"1 单位 = 1 米" */
-static void draw_grid(my_window* win) {
-    double vw = win->view_width;
-    double vh = my_window_view_height(win);
+static void draw_grid(my_window* self) {
+    double vw = self->view_width;
+    double vh = my_window_view_height(self);
     double gx;
     double gy;
 
@@ -410,27 +410,27 @@ static void draw_grid(my_window* win) {
 }
 
 static int run_demo(int frames) {
-    my_window* win;
+    my_window* self;
     my_game_obj* parent;
     my_game_obj* child;
     int frame = 0;
 
-    win = my_window_new("microYoukai - my_window demo", WIN_PIXEL_W, WIN_PIXEL_H);
-    if (win == NULL) {
+    self = my_window_new("microYoukai - my_window demo", WIN_PIXEL_W, WIN_PIXEL_H);
+    if (self == NULL) {
         printf("[demo] my_window_new failed: %s\n", SDL_GetError());
         return 1;
     }
 
-    win->on_close = on_close;
-    win->on_resize = on_resize;
-    win->on_key = on_key;
-    win->on_mouse = on_mouse;
+    self->on_close = on_close;
+    self->on_resize = on_resize;
+    self->on_key = on_key;
+    self->on_mouse = on_mouse;
 
     parent = my_game_obj_new("parent", 2.0, 2.0);
     child = my_game_obj_new("child", 1.0, 1.0);
     if (parent == NULL || child == NULL) {
         printf("[demo] out of memory\n");
-        my_window_destroy(win);
+        my_window_destroy(self);
         return 1;
     }
 
@@ -441,13 +441,13 @@ static int run_demo(int frames) {
     my_game_obj_set_alpha(parent, 0.85);
     my_game_obj_set_position(child, 1.5, 0.0);
 
-    my_game_obj_add_child(&win->base, parent);
+    my_game_obj_add_child((my_game_obj*)&self, parent);
     my_game_obj_add_child(parent, child);
 
     printf("=== my_window demo ===\n");
-    printf("  window : %d x %d px\n", win->pixel_width, win->pixel_height);
+    printf("  window : %d x %d px\n", self->pixel_width, self->pixel_height);
     printf("  view   : %.2f x %.2f m (ppm %.2f)\n",
-           win->base.width, win->base.height, my_window_ppm(win));
+           self->base.width, self->base.height, my_window_ppm(self));
     printf("  parent : world (%.2f, %.2f) m, rot %.1f deg\n",
            my_game_obj_world_x(parent), my_game_obj_world_y(parent),
            my_game_obj_world_rotation(parent));
@@ -455,38 +455,38 @@ static int run_demo(int frames) {
            my_game_obj_world_x(child), my_game_obj_world_y(child));
     printf("  ESC / close to quit; --frames 0 runs forever\n");
 
-    while (!my_window_should_close(win)) {
-        my_window_pump(win);
+    while (!my_window_should_close(self)) {
+        my_window_pump(self);
         if (frames != 0 && frame >= frames) {
             break;
         }
         frame++;
 
-        if (my_window_make_current(win) != MY_OK) {
+        if (my_window_make_current(self) != MY_OK) {
             printf("[demo] make_current failed\n");
             break;
         }
 
-        glViewport(0, 0, win->pixel_width, win->pixel_height);
+        glViewport(0, 0, self->pixel_width, self->pixel_height);
         glMatrixMode(GL_PROJECTION);
         glLoadIdentity();
-        glOrtho(0.0, win->view_width, 0.0, my_window_view_height(win), -1.0, 1.0);
+        glOrtho(0.0, self->view_width, 0.0, my_window_view_height(self), -1.0, 1.0);
         glMatrixMode(GL_MODELVIEW);
         glLoadIdentity();
 
         glClearColor(0.07f, 0.08f, 0.10f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        draw_grid(win);
+        draw_grid(self);
         draw_box(parent, 0.30f, 0.55f, 0.95f);
         draw_box(child, 0.95f, 0.65f, 0.25f);
 
-        my_window_present(win);
+        my_window_present(self);
         SDL_Delay(16);
     }
 
     printf("[demo] frames=%d, shutting down\n", frame);
-    my_window_destroy(win);
+    my_window_destroy(self);
     return 0;
 }
 

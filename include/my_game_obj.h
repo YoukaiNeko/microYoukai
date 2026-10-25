@@ -75,11 +75,11 @@ my_game_obj* my_game_obj_new(const char* name, double width, double height);
 
 /* 两阶段构造的第一步：供派生类（my_window 等）初始化内嵌的基类部分。
  * ops 由派生类传入自己的表；本函数只填字段，不调用 ops->init */
-int my_game_obj_init(my_game_obj* obj, const my_object_ops* ops, const char* name,
+int my_game_obj_init(my_game_obj* self, const my_object_ops* ops, const char* name,
                      double width, double height);
 
 /* 有效性检查（magic） */
-int my_game_obj_valid(const my_game_obj* obj);
+int my_game_obj_valid(const my_game_obj* self);
 
 /* 默认行为表，派生类可以拿来"继承"（复制后改掉自己关心的项） */
 const my_object_ops* my_game_obj_ops(void);
@@ -87,40 +87,40 @@ const my_object_ops* my_game_obj_ops(void);
 /* ==========================================================================
  * 局部变换（每次修改都会把自身及子树标脏）
  * ========================================================================== */
-void my_game_obj_set_position(my_game_obj* obj, double x, double y);
-void my_game_obj_set_z(my_game_obj* obj, double z);
-void my_game_obj_set_rotation(my_game_obj* obj, double degrees);
-void my_game_obj_set_scale(my_game_obj* obj, double sx, double sy);
-void my_game_obj_set_size(my_game_obj* obj, double width, double height);
-void my_game_obj_set_anchor(my_game_obj* obj, double anchor_x, double anchor_y);
-void my_game_obj_set_texture(my_game_obj* obj, unsigned int texture);
-void my_game_obj_set_alpha(my_game_obj* obj, double alpha);
-void my_game_obj_set_visible(my_game_obj* obj, int visible);
+void my_game_obj_set_position(my_game_obj* self, double x, double y);
+void my_game_obj_set_z(my_game_obj* self, double z);
+void my_game_obj_set_rotation(my_game_obj* self, double degrees);
+void my_game_obj_set_scale(my_game_obj* self, double sx, double sy);
+void my_game_obj_set_size(my_game_obj* self, double width, double height);
+void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y);
+void my_game_obj_set_texture(my_game_obj* self, unsigned int texture);
+void my_game_obj_set_alpha(my_game_obj* self, double alpha);
+void my_game_obj_set_visible(my_game_obj* self, int visible);
 
 /* 显式标脏（一般不用手动调，setter 会做） */
-void my_game_obj_mark_dirty(my_game_obj* obj);
+void my_game_obj_mark_dirty(my_game_obj* self);
 
 /* ==========================================================================
  * 世界变换（米）：查询时按需刷新，O(深度)，刷新后 O(1)
  * ========================================================================== */
-void   my_game_obj_world_matrix(my_game_obj* obj, my_mat2x3* out);
-double my_game_obj_world_x(my_game_obj* obj);
-double my_game_obj_world_y(my_game_obj* obj);
-double my_game_obj_world_z(my_game_obj* obj);
-double my_game_obj_world_rotation(my_game_obj* obj);      /* 度 */
-void   my_game_obj_world_scale(my_game_obj* obj, double* sx, double* sy);
+void   my_game_obj_world_matrix(my_game_obj* self, my_mat2x3* out);
+double my_game_obj_world_x(my_game_obj* self);
+double my_game_obj_world_y(my_game_obj* self);
+double my_game_obj_world_z(my_game_obj* self);
+double my_game_obj_world_rotation(my_game_obj* self);      /* 度 */
+void   my_game_obj_world_scale(my_game_obj* self, double* sx, double* sy);
 
 /* 把世界坐标（米）反变换回该对象的局部坐标（米） */
-void my_game_obj_world_to_local(my_game_obj* obj, double wx, double wy,
+void my_game_obj_world_to_local(my_game_obj* self, double wx, double wy,
                                 double* lx, double* ly);
 
 /* ==========================================================================
  * 场景树（带类型，内部转调 my_object_*）
  * 约定：场景树里的节点都必须是 my_game_obj 派生类型。
  * ========================================================================== */
-my_game_obj* my_game_obj_parent(const my_game_obj* obj);
-my_game_obj* my_game_obj_first_child(const my_game_obj* obj);
-my_game_obj* my_game_obj_next_sibling(const my_game_obj* obj);
+my_game_obj* my_game_obj_parent(const my_game_obj* self);
+my_game_obj* my_game_obj_first_child(const my_game_obj* self);
+my_game_obj* my_game_obj_next_sibling(const my_game_obj* self);
 
 /* 挂载子节点；成功即转移所有权（R8）。内部会标脏 */
 int my_game_obj_add_child(my_game_obj* parent, my_game_obj* child);

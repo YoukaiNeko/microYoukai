@@ -39,16 +39,16 @@ struct my_window {
     int close_requested;               /* 只置标志，由引擎决定何时退出 */
 
     /* 事件回调（可为 NULL） */
-    void (*on_close)(my_window* win);
-    void (*on_resize)(my_window* win, int pixel_width, int pixel_height);
-    void (*on_key)(my_window* win, int keycode, int pressed);
-    void (*on_mouse)(my_window* win, double world_x, double world_y,
+    void (*on_close)(my_window* self);
+    void (*on_resize)(my_window* self, int pixel_width, int pixel_height);
+    void (*on_key)(my_window* self, int keycode, int pressed);
+    void (*on_mouse)(my_window* self, double world_x, double world_y,
                      int button, int pressed);
 
     uint32_t magic;
 };
 
-/* R1 的编译期保证：my_window 的基类也必须落在偏移 0 */
+/* R1 my_window 的基类必须落在偏移 0 */
 _Static_assert(offsetof(my_window, base) == 0,
                "my_window: base must be the first member");
 
@@ -60,56 +60,56 @@ _Static_assert(offsetof(my_window, base) == 0,
 my_window* my_window_new(const char* title, int pixel_width, int pixel_height);
 
 /* 销毁整棵场景树（窗口是根）并释放 SDL/GL 资源 */
-void my_window_destroy(my_window* win);
+void my_window_destroy(my_window* self);
 
-int my_window_valid(const my_window* win);
+int my_window_valid(const my_window* self);
 
 /* ==========================================================================
  * 帧循环
  * ========================================================================== */
 
 /* 泵一轮事件并派发回调；返回处理的事件数 */
-int my_window_pump(my_window* win);
+int my_window_pump(my_window* self);
 
 /* 是否已经请求关闭（点 X / ESC / 主动 request_close） */
-int my_window_should_close(my_window* win);
+int my_window_should_close(my_window* self);
 
 /* 主动请求关闭：只置标志并触发 on_close（R10：不在回调里销毁自己） */
-void my_window_request_close(my_window* win);
+void my_window_request_close(my_window* self);
 
 /* 绑定当前 GL 上下文（每帧渲染前调一次） */
-int my_window_make_current(my_window* win);
+int my_window_make_current(my_window* self);
 
 /* 交换缓冲 */
-void my_window_present(my_window* win);
+void my_window_present(my_window* self);
 
 /* 全屏切换；成功返回 MY_OK */
-int my_window_set_fullscreen(my_window* win, int on);
+int my_window_set_fullscreen(my_window* self, int on);
 
 /* ==========================================================================
  * 视口与坐标换算
  * ========================================================================== */
 
 /* 设置视口宽度（米）；高度按窗口像素宽高比推导 */
-void my_window_set_view_width(my_window* win, double metres);
+void my_window_set_view_width(my_window* self, double metres);
 
 /* 像素/米 */
-double my_window_ppm(my_window* win);
+double my_window_ppm(my_window* self);
 
 /* 视口高度（米） */
-double my_window_view_height(my_window* win);
+double my_window_view_height(my_window* self);
 
-/* 当前像素尺寸：直接读 win->pixel_width / win->pixel_height（结构体公开） */
+/* 当前像素尺寸：直接读 self->pixel_width / self->pixel_height（结构体公开） */
 
 /* 像素（左上角原点，y 向下）-> 世界（左下角原点，y 向上，米） */
-void my_window_pixel_to_world(my_window* win, int px, int py,
+void my_window_pixel_to_world(my_window* self, int px, int py,
                               double* world_x, double* world_y);
 
 /* 世界（米）-> 像素（左上角原点） */
-void my_window_world_to_pixel(my_window* win, double world_x, double world_y,
+void my_window_world_to_pixel(my_window* self, double world_x, double world_y,
                               int* px, int* py);
 
 /* 逃生口：需要做 SDL 专属操作时用（正常渲染不需要） */
-SDL_Window* my_window_sdl(my_window* win);
+SDL_Window* my_window_sdl(my_window* self);
 
 #endif /* MICRO_YOUKAI_MY_WINDOW_H */
