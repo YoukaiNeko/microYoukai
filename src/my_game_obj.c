@@ -6,6 +6,8 @@
  * =========================================================================== */
 #include "my_game_obj.h"
 
+#include "my_texture.h"
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,9 +15,13 @@
 #define MY_DEG2RAD (3.14159265358979323846 / 180.0)
 
 /* --------------------------------------------------------------------------
- * 行为表：目前只有 release 是必须的（R6：释放整块对象）
+ * 行为表：release 先把纹理引用放掉，再释放整块对象（R6/R8）
  * -------------------------------------------------------------------------- */
 static void game_obj_release(my_object* self) {
+    my_game_obj* game = MY_CONTAINER_OF(self, my_game_obj, base);
+
+    my_texture_put(game->render.texture);
+    game->render.texture = NULL;
     my_object_free(self);
 }
 
@@ -25,6 +31,7 @@ static const my_object_ops g_game_obj_ops = {
     NULL,               /* flush：渲染器/业务自己挂 */
     NULL,               /* render */
     game_obj_release,
+    NULL,               /* event */
 };
 
 const my_object_ops* my_game_obj_ops(void) {
@@ -244,6 +251,23 @@ void my_game_obj_world_to_local(my_game_obj* self, double wx, double wy,
     }
 }
 
+int my_game_obj_contains(my_game_obj* self, double wx, double wy) {
+    double lx;
+    double ly;
+    double x0;
+    double y0;
+
+    if (!my_game_obj_valid(self)) {
+        return 0;
+    }
+    my_game_obj_world_to_local(self, wx, wy, &lx, &ly);
+
+    x0 = -self->anchor_x * self->width;
+    y0 = -self->anchor_y * self->height;
+    return lx >= x0 && lx <= x0 + self->width &&
+           ly >= y0 && ly <= y0 + self->height;
+}
+
 /* --------------------------------------------------------------------------
  * 构造
  * -------------------------------------------------------------------------- */
@@ -273,8 +297,16 @@ int my_game_obj_init(my_game_obj* self, const my_object_ops* ops, const char* na
     self->anchor_x = 0.5;
     self->anchor_y = 0.5;
 
-    self->texture = 0;
-    self->alpha = 1.0;
+    self->render.texture = NULL;
+    self->render.r = 1.0;
+    self->render.g = 1.0;
+    self->render.b = 1.0;
+    self->render.a = 1.0;
+    self->render.u0 = 0.0;
+    self->render.v0 = 0.0;
+    self->render.u1 = 1.0;
+    self->render.v1 = 1.0;
+    self->render.flags = 0;
     self->visible = 1;
 
     /* 世界矩阵先给单位阵，查询时会按脏标记重算 */
@@ -345,16 +377,62 @@ void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y)
     self->anchor_y = anchor_y;
 }
 
-void my_game_obj_set_texture(my_game_obj* self, unsigned int texture) {
+/* 纹理是强引用：先 get 新的，再 put 旧的（同一个纹理时也不会提前释放） */
+void my_game_obj_set_texture(my_game_obj* self, my_texture* texture) {
     if (!my_game_obj_valid(self)) return;
-    self->texture = texture;
+    if (self->render.texture == texture) return;
+    my_texture_get(texture);
+    my_texture_put(self->render.texture);
+    self->render.texture = texture;
+}
+
+my_texture* my_game_obj_texture(const my_game_obj* self) {
+    return my_game_obj_valid(self) ? self->render.texture : NULL;
+}
+
+void my_game_obj_set_color(my_game_obj* self, double r, double g, double b, double a) {
+    if (!my_game_obj_valid(self)) return;
+    if (r < 0.0) r = 0.0;
+    if (r > 1.0) r = 1.0;
+    if (g < 0.0) g = 0.0;
+    if (g > 1.0) g = 1.0;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    if (a < 0.0) a = 0.0;
+    if (a > 1.0) a = 1.0;
+    self->render.r = r;
+    self->render.g = g;
+    self->render.b = b;
+    self->render.a = a;
+}
+
+void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, double v1) {
+    if (!my_game_obj_valid(self)) return;
+    self->render.u0 = u0;
+    self->render.v0 = v0;
+    self->render.u1 = u1;
+    self->render.v1 = v1;
+}
+
+void my_game_obj_set_flip(my_game_obj* self, int flip_x, int flip_y) {
+    if (!my_game_obj_valid(self)) return;
+    if (flip_x) {
+        self->render.flags |= MY_RF_FLIP_X;
+    } else {
+        self->render.flags &= ~MY_RF_FLIP_X;
+    }
+    if (flip_y) {
+        self->render.flags |= MY_RF_FLIP_Y;
+    } else {
+        self->render.flags &= ~MY_RF_FLIP_Y;
+    }
 }
 
 void my_game_obj_set_alpha(my_game_obj* self, double alpha) {
     if (!my_game_obj_valid(self)) return;
     if (alpha < 0.0) alpha = 0.0;
     if (alpha > 1.0) alpha = 1.0;
-    self->alpha = alpha;
+    self->render.a = alpha;
 }
 
 void my_game_obj_set_visible(my_game_obj* self, int visible) {

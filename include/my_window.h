@@ -16,6 +16,7 @@
 #define MICRO_YOUKAI_MY_WINDOW_H
 
 #include "my_game_obj.h"
+#include "my_event.h"
 
 #include <SDL2/SDL.h>
 
@@ -38,12 +39,7 @@ struct my_window {
     int fullscreen;
     int close_requested;               /* 只置标志，由引擎决定何时退出 */
 
-    /* 事件回调（可为 NULL） */
-    void (*on_close)(my_window* self);
-    void (*on_resize)(my_window* self, int pixel_width, int pixel_height);
-    void (*on_key)(my_window* self, int keycode, int pressed);
-    void (*on_mouse)(my_window* self, double world_x, double world_y,
-                     int button, int pressed);
+    my_dispatcher input;               /* 事件队列 + 焦点/悬停/捕获 + 通知链 */
 
     uint32_t magic;
 };
@@ -68,13 +64,16 @@ int my_window_valid(const my_window* self);
  * 帧循环
  * ========================================================================== */
 
-/* 泵一轮事件并派发回调；返回处理的事件数 */
+/* 泵一轮 SDL 事件：翻译成 my_event、入队、派发；返回处理的事件数 */
 int my_window_pump(my_window* self);
+
+/* 事件派发器（焦点/悬停/捕获、通知链、事件队列都在这里） */
+my_dispatcher* my_window_dispatcher(my_window* self);
 
 /* 是否已经请求关闭（点 X / ESC / 主动 request_close） */
 int my_window_should_close(my_window* self);
 
-/* 主动请求关闭：只置标志并触发 on_close（R10：不在回调里销毁自己） */
+/* 主动请求关闭：只置标志（ESC / 关窗事件都由默认监听器走到这里） */
 void my_window_request_close(my_window* self);
 
 /* 绑定当前 GL 上下文（每帧渲染前调一次） */

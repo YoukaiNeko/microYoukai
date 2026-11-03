@@ -52,10 +52,6 @@ static void refresh_view(my_window* self, int pixel_width, int pixel_height) {
     self->base.width = self->view_width;
     self->base.height = my_window_view_height(self);
     my_game_obj_mark_dirty(&self->base);
-
-    if (self->on_resize != NULL) {
-        self->on_resize(self, pixel_width, pixel_height);
-    }
 }
 
 /* --------------------------------------------------------------------------
@@ -67,6 +63,9 @@ static void window_release(my_object* self) {
 
     game = MY_CONTAINER_OF(self, my_game_obj, base);
     window = MY_CONTAINER_OF(game, my_window, base);
+
+    /* 派发器先走一步：它可能还握着 focus/hover/pressed 的弱引用 */
+    my_dispatcher_free(&window->input);
 
     if (window->gl != NULL) {
         SDL_GL_DeleteContext(window->gl);
@@ -93,7 +92,24 @@ static const my_object_ops g_window_ops = {
     NULL,               /* flush */
     NULL,               /* render */
     window_release,
+    NULL,               /* event：窗口用监听器处理默认动作 */
 };
+
+/* 窗口级默认动作：所有对象都不处理时才轮到它（优先级最低） */
+static int window_default_event(my_object* self, my_event* ev, void* userdata) {
+    my_window* window = (my_window*)userdata;
+
+    (void)self;
+    if (ev->type == MY_EV_QUIT) {
+        my_window_request_close(window);
+        return MY_EV_CONSUMED;
+    }
+    if (ev->type == MY_EV_KEY_DOWN && ev->key == SDLK_ESCAPE) {
+        my_window_request_close(window);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
 
 /* --------------------------------------------------------------------------
  * 构造
@@ -159,6 +175,11 @@ my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
     self->title = my_strdup(title);
     self->magic = MY_WINDOW_MAGIC;
 
+    my_dispatcher_init(&self->input, self);
+    (void)my_object_listen(&self->base.base,
+                           MY_EV_MASK(MY_EV_QUIT) | MY_EV_MASK(MY_EV_KEY_DOWN),
+                           -1000, window_default_event, self);
+
     g_current = self;
     return self;
 }
@@ -179,17 +200,35 @@ void my_window_request_close(my_window* self) {
         return;
     }
     self->close_requested = 1;
-    if (self->on_close != NULL) {
-        self->on_close(self);
-    }
 }
 
 int my_window_should_close(my_window* self) {
     return my_window_valid(self) ? self->close_requested : 1;
 }
 
+static void event_begin(my_event* ev, my_window* self, int type) {
+    memset(ev, 0, sizeof(*ev));
+    ev->type = type;
+    ev->window = self;
+    ev->time_ms = (double)SDL_GetTicks();
+}
+
+static void push_pointer(my_window* self, int type, int px, int py,
+                         int button, int pressed) {
+    my_event ev;
+
+    event_begin(&ev, self, type);
+    ev.px = (double)px;
+    ev.py = (double)py;
+    my_window_pixel_to_world(self, px, py, &ev.wx, &ev.wy);
+    ev.button = button;
+    ev.pressed = pressed;
+    my_dispatcher_push(&self->input, &ev);
+}
+
 int my_window_pump(my_window* self) {
     SDL_Event e;
+    my_event ev;
     int count = 0;
 
     if (!my_window_valid(self)) {
@@ -201,41 +240,97 @@ int my_window_pump(my_window* self) {
 
         switch (e.type) {
         case SDL_QUIT:
-            my_window_request_close(self);
+            event_begin(&ev, self, MY_EV_QUIT);
+            my_dispatcher_push(&self->input, &ev);
             break;
 
         case SDL_WINDOWEVENT:
-            if (e.window.event == SDL_WINDOWEVENT_RESIZED ||
-                e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+            switch (e.window.event) {
+            case SDL_WINDOWEVENT_CLOSE:
+                event_begin(&ev, self, MY_EV_QUIT);
+                my_dispatcher_push(&self->input, &ev);
+                break;
+
+            case SDL_WINDOWEVENT_RESIZED:
+            case SDL_WINDOWEVENT_SIZE_CHANGED:
                 refresh_view(self, e.window.data1, e.window.data2);
+                event_begin(&ev, self, MY_EV_RESIZE);
+                ev.px = (double)e.window.data1;
+                ev.py = (double)e.window.data2;
+                ev.wx = self->view_width;
+                ev.wy = my_window_view_height(self);
+                my_dispatcher_push(&self->input, &ev);
+                break;
+
+            case SDL_WINDOWEVENT_FOCUS_GAINED:
+                event_begin(&ev, self, MY_EV_FOCUS_IN);
+                my_dispatcher_push(&self->input, &ev);
+                break;
+
+            case SDL_WINDOWEVENT_FOCUS_LOST:
+                event_begin(&ev, self, MY_EV_FOCUS_OUT);
+                my_dispatcher_push(&self->input, &ev);
+                break;
+
+            case SDL_WINDOWEVENT_ENTER:
+                event_begin(&ev, self, MY_EV_WINDOW_ENTER);
+                my_dispatcher_push(&self->input, &ev);
+                break;
+
+            case SDL_WINDOWEVENT_LEAVE:
+                event_begin(&ev, self, MY_EV_WINDOW_LEAVE);
+                my_dispatcher_push(&self->input, &ev);
+                break;
+
+            default:
+                break;
             }
             break;
 
         case SDL_KEYDOWN:
-            if (e.key.keysym.sym == SDLK_ESCAPE) {
-                my_window_request_close(self);
-            }
-            if (self->on_key != NULL) {
-                self->on_key(self, (int)e.key.keysym.sym, 1);
-            }
+        case SDL_KEYUP:
+            event_begin(&ev, self,
+                        e.type == SDL_KEYDOWN ? MY_EV_KEY_DOWN : MY_EV_KEY_UP);
+            ev.key = (int)e.key.keysym.sym;
+            ev.scancode = e.key.keysym.scancode;
+            ev.repeat = e.key.repeat;
+            ev.mods = (int)SDL_GetModState();
+            ev.pressed = e.type == SDL_KEYDOWN;
+            my_dispatcher_push(&self->input, &ev);
             break;
 
-        case SDL_KEYUP:
-            if (self->on_key != NULL) {
-                self->on_key(self, (int)e.key.keysym.sym, 0);
-            }
+        case SDL_TEXTINPUT:
+            event_begin(&ev, self, MY_EV_TEXT);
+            strncpy(ev.text, e.text.text, MY_EV_TEXT_MAX - 1u);
+            ev.text[MY_EV_TEXT_MAX - 1u] = '\0';
+            my_dispatcher_push(&self->input, &ev);
+            break;
+
+        case SDL_MOUSEMOTION:
+            push_pointer(self, MY_EV_MOUSE_MOVE, e.motion.x, e.motion.y, 0, 0);
             break;
 
         case SDL_MOUSEBUTTONDOWN:
-        case SDL_MOUSEBUTTONUP: {
-            double world_x = 0.0;
-            double world_y = 0.0;
+        case SDL_MOUSEBUTTONUP:
+            push_pointer(self,
+                         e.type == SDL_MOUSEBUTTONDOWN ? MY_EV_MOUSE_DOWN
+                                                       : MY_EV_MOUSE_UP,
+                         e.button.x, e.button.y, e.button.button,
+                         e.type == SDL_MOUSEBUTTONDOWN);
+            break;
 
-            my_window_pixel_to_world(self, e.button.x, e.button.y, &world_x, &world_y);
-            if (self->on_mouse != NULL) {
-                self->on_mouse(self, world_x, world_y, e.button.button,
-                               e.type == SDL_MOUSEBUTTONDOWN);
-            }
+        case SDL_MOUSEWHEEL: {
+            int mx = 0;
+            int my_pos = 0;
+
+            SDL_GetMouseState(&mx, &my_pos);
+            event_begin(&ev, self, MY_EV_WHEEL);
+            ev.px = (double)mx;
+            ev.py = (double)my_pos;
+            my_window_pixel_to_world(self, mx, my_pos, &ev.wx, &ev.wy);
+            ev.wheel_x = (double)e.wheel.x;
+            ev.wheel_y = (double)e.wheel.y;
+            my_dispatcher_push(&self->input, &ev);
             break;
         }
 
@@ -243,7 +338,13 @@ int my_window_pump(my_window* self) {
             break;
         }
     }
+
+    my_dispatcher_flush(&self->input);
     return count;
+}
+
+my_dispatcher* my_window_dispatcher(my_window* self) {
+    return my_window_valid(self) ? &self->input : NULL;
 }
 
 int my_window_make_current(my_window* self) {

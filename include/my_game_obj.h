@@ -22,8 +22,10 @@
 
 #define MY_GAME_OBJ_MAGIC 0x4D59474Fu /* 'MYGO' */
 
-typedef struct my_game_obj my_game_obj;
-typedef struct my_mat2x3    my_mat2x3;
+typedef struct my_game_obj     my_game_obj;
+typedef struct my_mat2x3      my_mat2x3;
+typedef struct my_texture     my_texture;
+typedef struct my_render_props my_render_props;
 
 /* --------------------------------------------------------------------------
  * 2D 仿射矩阵（对应内核里那种"把数学当数据"，不引 C++）
@@ -33,6 +35,23 @@ struct my_mat2x3 {
     double c, d;    /* y 轴的像 */
     double e, f;    /* 平移（米） */
 };
+
+/* --------------------------------------------------------------------------
+ * 渲染属性：渲染器需要的全部"外观"数据，值嵌入 my_game_obj
+ *   - texture：强引用（渲染器用 my_texture_id 取 GL 句柄）；NULL = 无纹理
+ *   - r/g/b/a：染色 + 透明度，默认 1；无纹理时就是纯色矩形
+ *   - u0..v1：UV 矩形，默认整张图；用于图集/精灵表
+ *   - flags：MY_RF_FLIP_X / MY_RF_FLIP_Y，只翻转 UV，不改变顶点
+ * -------------------------------------------------------------------------- */
+struct my_render_props {
+    my_texture* texture;
+    double r, g, b, a;
+    double u0, v0, u1, v1;
+    unsigned int flags;
+};
+
+#define MY_RF_FLIP_X (1u << 0)
+#define MY_RF_FLIP_Y (1u << 1)
 
 struct my_game_obj {
     my_object base;                 /* R1：必须是首成员 */
@@ -49,8 +68,7 @@ struct my_game_obj {
     double anchor_x, anchor_y;
 
     /* ---- 渲染属性 ---- */
-    unsigned int texture;           /* 纹理句柄；0 = 无。加载由渲染器负责 */
-    double alpha;                   /* 0..1 */
+    my_render_props render;         /* 纹理/颜色/UV/翻转 */
     int visible;                    /* 0 = 连同子树跳过渲染 */
 
     /* ---- 世界变换缓存（R：脏标记 + 父链递归标脏）---- */
@@ -93,7 +111,11 @@ void my_game_obj_set_rotation(my_game_obj* self, double degrees);
 void my_game_obj_set_scale(my_game_obj* self, double sx, double sy);
 void my_game_obj_set_size(my_game_obj* self, double width, double height);
 void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y);
-void my_game_obj_set_texture(my_game_obj* self, unsigned int texture);
+void my_game_obj_set_texture(my_game_obj* self, my_texture* texture);
+my_texture* my_game_obj_texture(const my_game_obj* self);
+void my_game_obj_set_color(my_game_obj* self, double r, double g, double b, double a);
+void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, double v1);
+void my_game_obj_set_flip(my_game_obj* self, int flip_x, int flip_y);
 void my_game_obj_set_alpha(my_game_obj* self, double alpha);
 void my_game_obj_set_visible(my_game_obj* self, int visible);
 
@@ -113,6 +135,9 @@ void   my_game_obj_world_scale(my_game_obj* self, double* sx, double* sy);
 /* 把世界坐标（米）反变换回该对象的局部坐标（米） */
 void my_game_obj_world_to_local(my_game_obj* self, double wx, double wy,
                                 double* lx, double* ly);
+
+/* 世界点是否落在该对象的矩形内（考虑锚点、父子变换、旋转/缩放） */
+int my_game_obj_contains(my_game_obj* self, double wx, double wy);
 
 /* ==========================================================================
  * 场景树（带类型，内部转调 my_object_*）

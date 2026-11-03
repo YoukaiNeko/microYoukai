@@ -6,6 +6,8 @@
  * =========================================================================== */
 #include "my_object.h"
 
+#include "my_event.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -108,6 +110,7 @@ int my_object_init(my_object* self, const my_object_ops* ops, const char* name) 
 
     my_list_init(&self->children);
     my_list_init(&self->sibling);
+    my_list_init(&self->listeners);
 
     return MY_OK;
 }
@@ -174,6 +177,16 @@ void my_object_free(my_object* self) {
     if (self == NULL) {
         return;
     }
+    /* 先让派发器忘掉这个对象，避免 focus/hover/pressed 悬垂 */
+    my_event_target_gone(self);
+
+    /* 实例监听器随对象一起释放 */
+    while (!my_list_empty(&self->listeners)) {
+        my_listener* listener = MY_CONTAINER_OF(self->listeners.next,
+                                                my_listener, node);
+        my_object_unlisten(listener);
+    }
+
     free(self->name);
     self->name  = NULL;
     self->magic = 0;                      /* R2：释放后立即失效，便于抓悬垂指针 */

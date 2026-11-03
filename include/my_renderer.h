@@ -1,0 +1,50 @@
+/* ===========================================================================
+ * include/my_renderer.h —— OpenGL 2.0+ 渲染器
+ *
+ * 职责：
+ *   - 创建/销毁 GLSL 程序、1x1 白纹理、顶点属性状态；
+ *   - 遍历场景树，收集可见对象，按 world_z 稳定排序后逐个绘制；
+ *   - 提供调试线段（网格/坐标轴）绘制。
+ *
+ * 依赖：
+ *   - 当前 GL 上下文必须至少是 OpenGL 2.0（GLSL 1.10）；
+ *     只有 1.1（微软 GDI Generic）时 my_renderer_new 返回 NULL，
+ *     SDL_GetError() 里是"缺少显卡驱动"的说明。
+ *   - 所有 GL 2.0 入口点通过 SDL_GL_GetProcAddress 加载，不依赖 GLEW。
+ *
+ * 坐标：顶点在局部空间（米），着色器用 u_proj * u_world 送到 NDC；
+ *       u_proj 由窗口的视口宽高（米）生成，y 向上、原点左下。
+ * =========================================================================== */
+#ifndef MICRO_YOUKAI_MY_RENDERER_H
+#define MICRO_YOUKAI_MY_RENDERER_H
+
+#include "my_window.h"
+
+typedef struct my_renderer my_renderer;
+
+/* 创建渲染器：要求窗口有效、GL 上下文已 current、GL >= 2.0 */
+my_renderer* my_renderer_new(my_window* window);
+void my_renderer_free(my_renderer* self);
+
+/* 一帧：begin 设置视口/投影/混合状态，end 解绑程序 */
+int  my_renderer_begin(my_renderer* self, int clear);
+void my_renderer_end(my_renderer* self);
+
+/* 遍历绘制：draw_children 不画 root 自己（窗口当根时用它） */
+int my_renderer_draw_tree(my_renderer* self, my_game_obj* root);
+int my_renderer_draw_children(my_renderer* self, my_game_obj* root);
+
+/* 立即画一个对象（不排序），供特殊用途 */
+void my_renderer_draw_object(my_renderer* self, my_game_obj* obj);
+
+/* 调试线段：points 是 count 个世界坐标 (x,y)，用 GL_LINES 画 */
+void my_renderer_draw_lines(my_renderer* self, const double* points, int count,
+                            double r, double g, double b, double a);
+
+/* 统计与信息 */
+int my_renderer_object_count(const my_renderer* self);
+int my_renderer_draw_calls(const my_renderer* self);
+const char* my_renderer_gl_version(const my_renderer* self);
+const char* my_renderer_gl_renderer(const my_renderer* self);
+
+#endif /* MICRO_YOUKAI_MY_RENDERER_H */
