@@ -6,13 +6,15 @@ rem  Uses the MinGW toolchain shipped inside the repository, so no system
 rem  compiler and no PATH setup is required.
 rem
 rem  Usage:
-rem    build.bat                build Debug and Release
-rem    build.bat debug          console build, for printf output
-rem    build.bat release        optimised GUI build
-rem    build.bat clean          remove obj\ and bin\
+rem    build.bat                build Debug/Release libraries and demos
+rem    build.bat debug          Debug static library
+rem    build.bat release        Release static library
+rem    build.bat demo           Debug demo (links the static library)
+rem    build.bat demo-all       Debug and Release demos
+rem    build.bat clean          remove obj\, lib\, bin\, test/demo\obj
 rem    build.bat help           list make targets
 rem
-rem  Extra arguments are forwarded to make, e.g.  build.bat release -j4
+rem  Extra arguments are forwarded to make, e.g.  build.bat demo-release -j4
 rem ===========================================================================
 setlocal
 
@@ -26,7 +28,7 @@ if not exist "%MAKE%" (
 )
 
 if "%~1"=="" (
-    "%MAKE%" -f Makefile all
+    "%MAKE%" -f Makefile all demo-all
 ) else (
     "%MAKE%" -f Makefile %*
 )

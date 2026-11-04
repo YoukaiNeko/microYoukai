@@ -568,20 +568,30 @@ physics_body* pb = (physics_body*)my_object_private(&hero->base);
 
 ### 9.1 单独编译一个测试程序
 
+引擎是静态库，测试程序只需要公开头文件和库：
+
 ```sh
-gcc -std=gnu11 -Wall -Wextra -Iinclude src/my_object.c your_program.c -o your_program
+cc -std=gnu11 -Wall -Wextra -Iinclude your_program.c \
+   -Llib/Debug -lmicroYoukai \
+   $(pkg-config --libs sdl2 SDL2_image SDL2_ttf SDL2_mixer) -lGL \
+   -o your_program
 ```
+
+Windows/MinGW 的完整路径与 DLL 复制见 `test/demo/Makefile`。
 
 ### 9.2 用项目构建系统
 
-Makefile 用 `$(wildcard src/*.c)` 收集源文件，所以**放进 `src/` 就自动参与编译**：
+Makefile 用 `$(wildcard src/*.c)` 收集**引擎**源文件并打包为
+`lib/<cfg>/libmicroYoukai.a`。放进 `src/` 的源文件会自动参与静态库构建，
+但不要放 `main`。
 
 ```sh
-build.bat                 # Windows：Debug + Release，并把运行时 DLL 拷到 exe 旁边
-make debug                # 或者只编 Debug
+build.bat                 # Windows：静态库 + Debug/Release demo
+make demo                 # 或者只编 Debug demo
 ```
 
-注意：`src/main.c` 现在是窗口演示入口（`--selftest` 走库自检分支）；放自己的示例进 `src/` 时记得只有一个 `main`。
+引擎的 `src/` 里没有 `main`：Demo 入口在 `test/demo/main.c`，它链接
+`lib/<cfg>/libmicroYoukai.a`。自己写程序时也应该把 `main` 放在引擎源码之外。
 
 ---
 

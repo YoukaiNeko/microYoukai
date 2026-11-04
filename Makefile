@@ -1,27 +1,35 @@
 # =============================================================================
-# microYoukai - unified build system (POSIX and Windows/MinGW)
+# microYoukai - engine static library build (POSIX and Windows/MinGW)
 #
 # Targets
-#   make                 build Debug and Release
-#   make debug           console build   -> bin/Debug/microYoukai[.exe]
-#   make release         optimised build -> bin/Release/microYoukai[.exe]
-#   make clean           remove obj/ and bin/
-#   make rebuild         clean, then all
-#   make install         POSIX only: install the release binary under
-#                        $(DESTDIR)$(PREFIX)/bin
-#   make uninstall       POSIX only: remove that binary
+#   make                 build Debug and Release static libraries
+#   make debug           lib/Debug/libmicroYoukai.a
+#   make release         lib/Release/libmicroYoukai.a
+#   make demo            build test/demo (Debug) against the Debug library
+#   make demo-release    build test/demo (Release) against the Release library
+#   make demo-all        build both demo configurations
+#   make autotest        build the Debug demo and run its synthetic tests
+#   make selftest        build the Debug demo and run the SDL/GL smoke test
+#   make clean           remove obj/, lib/, bin/, and test/demo build output
+#   make rebuild         clean, then build the libraries
+#   make install         POSIX only: install the release library + headers
+#   make uninstall       POSIX only: remove them
 #   make help            print this list
 #
-# On Windows every build also stages the runtime DLLs next to the binary
-# (bin/Debug, bin/Release), so the executable runs in place.
+# The engine is a static archive. The executable demo lives in test/demo and
+# links libmicroYoukai.a plus SDL2 / SDL2_image / SDL2_ttf / SDL2_mixer / GL.
 #
 # Platform selection
 #   Windows is detected via $(OS)=$(Windows_NT). The host can be overridden
 #   explicitly:  make PLATFORM=posix   /   make PLATFORM=windows
 #
 # Layout
-#   src/        C sources            include/    public headers
-#   obj/<cfg>/  object files         bin/<cfg>/  linked binaries
+#   src/             C sources compiled into the library (no main)
+#   include/         public headers
+#   obj/<cfg>/       library object files
+#   lib/<cfg>/       libmicroYoukai.a
+#   test/demo/       demo subproject (own Makefile + main.c)
+#   bin/<cfg>/       demo executable and runtime DLLs
 #
 # Run make from this directory: the layout below is relative to it.
 # build.bat / build.sh change into the project directory for you.
@@ -54,9 +62,11 @@ APP    := microYoukai
 SRCDIR := src
 INCDIR := include
 OBJDIR := obj
+LIBDIR := lib
 BINDIR := bin
 
-SRCS := $(wildcard $(SRCDIR)/*.c)
+# The demo's main() is not part of the engine archive.
+SRCS := $(filter-out $(SRCDIR)/main.c,$(wildcard $(SRCDIR)/*.c))
 
 # -----------------------------------------------------------------------------
 # Toolchain defaults (the platform block below may override the whole line)
@@ -66,6 +76,7 @@ CXX ?= c++
 # make predefines LD=ld, so an unconditional assignment is required here;
 # the link driver has to be the C compiler, not the bare linker.
 LD := $(CC)
+AR ?= ar
 
 # -----------------------------------------------------------------------------
 # Common flags
@@ -78,7 +89,6 @@ CFLAGS   += -std=gnu11 -Wall -Wextra
 # and anything configure() writes - are picked up when the rules run.
 CFLAGS_DEBUG    = $(CFLAGS) -O0 -g
 CFLAGS_RELEASE  = $(CFLAGS) -O2
-LDFLAGS_RELEASE = -s
 
 # -----------------------------------------------------------------------------
 # Windows / MinGW
@@ -97,6 +107,7 @@ ifeq ($(PLATFORM),windows)
   CC  := $(MINGW)/gcc.exe
   CXX := $(MINGW)/g++.exe
   LD  := $(MINGW)/g++.exe
+  AR  := $(MINGW)/ar.exe
 
   # cc1.exe / as.exe load their runtime DLLs from the toolchain's own bin/.
   export PATH := $(MINGW);$(PATH)
@@ -109,17 +120,6 @@ ifeq ($(PLATFORM),windows)
               -I$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/include
 
   CFLAGS += -D_WIN32_WINNT=0x0501 -DWINVER=0x0501
-
-  LDFLAGS += -Wl,--major-subsystem-version,5 -Wl,--minor-subsystem-version,1 \
-             -static-libgcc -static-libstdc++ \
-             -L$(SDKDIR)/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/SDL2_image-2.0.5/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/SDL2_ttf-2.0.18/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/lib
-
-  LDLIBS += -lmingw32 -lSDL2main -lSDL2 -lSDL2_image -lSDL2_ttf -lSDL2_mixer \
-            -lopengl32 -lintl -liconv -luser32 -lgdi32 -lwinmm -ldxguid
 
   # ---------------------------------------------------------------------------
   # Compiler temporaries
@@ -134,40 +134,11 @@ ifeq ($(PLATFORM),windows)
   export TMP  := $(subst /,\,$(abspath $(BUILDTMP)))
   export TEMP := $(TMP)
 
-  # Release is a GUI binary; Debug keeps the console for printf output.
-  LDFLAGS_RELEASE += -mwindows
-
   MKDIRP = cmd /c if not exist "$(subst /,\,$(1))" md "$(subst /,\,$(1))"
   RMDIRP = cmd /c if exist "$(subst /,\,$(1))" rd /s /q "$(subst /,\,$(1))"
+  RM_FILE = cmd /c if exist "$(subst /,\,$(1))" del /q "$(subst /,\,$(1))"
 
   INSTALL_HINT := not available on Windows (POSIX only)
-
-  # ---------------------------------------------------------------------------
-  # Runtime staging
-  #
-  # Windows has no library search path for a plain build tree, so the DLLs the
-  # binary imports are copied next to it after every link. xcopy /d makes the
-  # step incremental: unchanged DLLs are not rewritten.
-  # The gcc/C++ runtimes are linked statically and are therefore not copied.
-  # ---------------------------------------------------------------------------
-  SDL2_BINDIR       := $(SDKDIR)/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/bin
-  SDL2_IMAGE_BINDIR := $(SDKDIR)/SDL2_image-2.0.5/i686-w64-mingw32/bin
-  SDL2_TTF_BINDIR   := $(SDKDIR)/SDL2_ttf-2.0.18/i686-w64-mingw32/bin
-  SDL2_MIXER_BINDIR := $(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/bin
-  GETTEXT_BINDIR    := $(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/bin
-
-  COPY_DLLS = cmd /c xcopy /y /d /q "$(subst /,\,$(1))\*.dll" "$(subst /,\,$(2))\" >nul
-  COPY_FILE = cmd /c copy /y "$(subst /,\,$(1))" "$(subst /,\,$(2))\" >nul
-
-  # $(1) is the destination directory (bin/Debug or bin/Release).
-  define stage_runtime_dlls
-	@$(call COPY_DLLS,$(SDL2_BINDIR),$(1))
-	@$(call COPY_DLLS,$(SDL2_IMAGE_BINDIR),$(1))
-	@$(call COPY_DLLS,$(SDL2_TTF_BINDIR),$(1))
-	@$(call COPY_DLLS,$(SDL2_MIXER_BINDIR),$(1))
-	@$(call COPY_FILE,$(GETTEXT_BINDIR)/libintl-8.dll,$(1))
-	@$(call COPY_FILE,$(GETTEXT_BINDIR)/libiconv-2.dll,$(1))
-  endef
 endif
 
 # -----------------------------------------------------------------------------
@@ -176,8 +147,7 @@ endif
 # Follows the usual ./configure && make flow:
 #   - configure writes config.mk with the flags discovered on this machine;
 #   - when config.mk is absent, pkg-config is queried directly instead.
-# Libraries are kept in LDLIBS so they appear after the objects on the link
-# line; config.mk is post-processed for the same reason.
+# The demo Makefile consumes the same pkg-config modules.
 # -----------------------------------------------------------------------------
 ifeq ($(PLATFORM),posix)
   EXE :=
@@ -186,23 +156,17 @@ ifeq ($(PLATFORM),posix)
 
   ifneq ($(wildcard config.mk),)
     include config.mk
-    # configure() records libraries in LDFLAGS; move them behind the objects
-    # (an immediate assignment, because LDFLAGS is cleared on the next line).
-    LDLIBS := $(LDLIBS) $(LDFLAGS)
-    LDFLAGS :=
   else
     CPPFLAGS += $(shell $(PKG_CONFIG) --cflags $(PKG_MODULES) 2>/dev/null)
-    LDLIBS   += $(shell $(PKG_CONFIG) --libs   $(PKG_MODULES) 2>/dev/null)
   endif
-
-  LDLIBS += -lGL
 
   MKDIRP = mkdir -p $(1)
   RMDIRP = rm -rf $(1)
+  RM_FILE = rm -f $(1)
 
   PREFIX  ?= /usr/local
   DESTDIR ?=
-  INSTALL_HINT := install into $(DESTDIR)$(PREFIX)/bin
+  INSTALL_HINT := install library and headers into $(DESTDIR)$(PREFIX)
 endif
 
 # -----------------------------------------------------------------------------
@@ -210,32 +174,34 @@ endif
 # -----------------------------------------------------------------------------
 DEBUG_OBJDIR   := $(OBJDIR)/Debug
 RELEASE_OBJDIR := $(OBJDIR)/Release
-DEBUG_BINDIR   := $(BINDIR)/Debug
-RELEASE_BINDIR := $(BINDIR)/Release
+DEBUG_LIBDIR   := $(LIBDIR)/Debug
+RELEASE_LIBDIR := $(LIBDIR)/Release
 
 OBJS_DEBUG   := $(patsubst $(SRCDIR)/%.c,$(DEBUG_OBJDIR)/%.o,$(SRCS))
 OBJS_RELEASE := $(patsubst $(SRCDIR)/%.c,$(RELEASE_OBJDIR)/%.o,$(SRCS))
 
-TARGET_DEBUG   := $(DEBUG_BINDIR)/$(APP)$(EXE)
-TARGET_RELEASE := $(RELEASE_BINDIR)/$(APP)$(EXE)
+LIB_DEBUG   := $(DEBUG_LIBDIR)/lib$(APP).a
+LIB_RELEASE := $(RELEASE_LIBDIR)/lib$(APP).a
 
 # -----------------------------------------------------------------------------
-# Build rules
+# Build rules: static library
 # -----------------------------------------------------------------------------
 all: debug release
 
-debug: $(TARGET_DEBUG)
-release: $(TARGET_RELEASE)
+debug: $(LIB_DEBUG)
+release: $(LIB_RELEASE)
 
 # Code::Blocks drives this Makefile through these capitalised targets.
 Debug: debug
 Release: release
 
-$(TARGET_DEBUG): $(OBJS_DEBUG) | $(DEBUG_BINDIR)
-	$(LD) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+$(LIB_DEBUG): $(OBJS_DEBUG) | $(DEBUG_LIBDIR)
+	@$(call RM_FILE,$@)
+	$(AR) rcs $@ $^
 
-$(TARGET_RELEASE): $(OBJS_RELEASE) | $(RELEASE_BINDIR)
-	$(LD) -o $@ $^ $(LDFLAGS) $(LDFLAGS_RELEASE) $(LDLIBS)
+$(LIB_RELEASE): $(OBJS_RELEASE) | $(RELEASE_LIBDIR)
+	@$(call RM_FILE,$@)
+	$(AR) rcs $@ $^
 
 $(DEBUG_OBJDIR)/%.o: $(SRCDIR)/%.c | $(DEBUG_OBJDIR) $(BUILDTMP)
 	$(CC) $(CPPFLAGS) $(CFLAGS_DEBUG) -c $< -o $@
@@ -243,25 +209,35 @@ $(DEBUG_OBJDIR)/%.o: $(SRCDIR)/%.c | $(DEBUG_OBJDIR) $(BUILDTMP)
 $(RELEASE_OBJDIR)/%.o: $(SRCDIR)/%.c | $(RELEASE_OBJDIR) $(BUILDTMP)
 	$(CC) $(CPPFLAGS) $(CFLAGS_RELEASE) -c $< -o $@
 
-$(DEBUG_OBJDIR) $(RELEASE_OBJDIR) $(DEBUG_BINDIR) $(RELEASE_BINDIR) $(BUILDTMP):
+$(DEBUG_OBJDIR) $(RELEASE_OBJDIR) $(DEBUG_LIBDIR) $(RELEASE_LIBDIR) $(BUILDTMP):
 	@$(call MKDIRP,$@)
 
-ifeq ($(PLATFORM),windows)
-# Post-link staging, so `make debug` / `make release` leave a binary that runs
-# in place (bin/<cfg>/microYoukai.exe) without touching PATH.
-debug: stage_debug
-release: stage_release
+# -----------------------------------------------------------------------------
+# Demo subproject
+# -----------------------------------------------------------------------------
+demo: debug
+	$(MAKE) -C test/demo debug LIB_READY=1
 
-stage_debug: $(TARGET_DEBUG)
-	$(call stage_runtime_dlls,$(DEBUG_BINDIR))
+demo-release: release
+	$(MAKE) -C test/demo release LIB_READY=1
 
-stage_release: $(TARGET_RELEASE)
-	$(call stage_runtime_dlls,$(RELEASE_BINDIR))
-endif
+demo-all: all
+	$(MAKE) -C test/demo all LIB_READY=1
 
+autotest: demo
+	bin/Debug/$(APP)$(EXE) --autotest
+
+selftest: demo
+	bin/Debug/$(APP)$(EXE) --selftest
+
+# -----------------------------------------------------------------------------
+# Clean / rebuild
+# -----------------------------------------------------------------------------
 clean:
 	@$(call RMDIRP,$(OBJDIR))
+	@$(call RMDIRP,$(LIBDIR))
 	@$(call RMDIRP,$(BINDIR))
+	-@$(MAKE) -C test/demo clean
 
 # Recursive invocation, so `make -j rebuild` still cleans before it builds.
 rebuild:
@@ -269,36 +245,43 @@ rebuild:
 	@$(MAKE) all
 
 # -----------------------------------------------------------------------------
-# Install (POSIX only; Windows builds are meant to be run from bin/)
+# Install (POSIX only; Windows builds are meant to be used from the build tree)
 # -----------------------------------------------------------------------------
 ifeq ($(PLATFORM),posix)
-install: $(TARGET_RELEASE)
-	@$(call MKDIRP,$(DESTDIR)$(PREFIX)/bin)
-	install -m 755 $(TARGET_RELEASE) $(DESTDIR)$(PREFIX)/bin/$(APP)
+install: $(LIB_RELEASE)
+	@$(call MKDIRP,$(DESTDIR)$(PREFIX)/lib)
+	@$(call MKDIRP,$(DESTDIR)$(PREFIX)/include/microYoukai)
+	install -m 644 $(LIB_RELEASE) $(DESTDIR)$(PREFIX)/lib/lib$(APP).a
+	cp -R include/. $(DESTDIR)$(PREFIX)/include/microYoukai/
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/$(APP)
+	rm -f $(DESTDIR)$(PREFIX)/lib/lib$(APP).a
+	rm -rf $(DESTDIR)$(PREFIX)/include/microYoukai
 else
-# Windows: there is no install prefix; the binary runs from bin/ together with
-# the runtime DLLs. Fail loudly instead of pretending the target succeeded.
+# Windows: there is no install prefix; use the library from lib/<cfg>/.
 install uninstall:
-	@echo install/uninstall are POSIX targets; run bin/Release/$(APP)$(EXE) in place
+	@echo install/uninstall are POSIX targets; use lib/Debug or lib/Release in place
 	@exit 1
 endif
 
 help:
 	@echo microYoukai build targets
-	@echo   all       build Debug and Release (default)
-	@echo   debug     build obj/Debug and bin/Debug/$(APP)$(EXE)
-	@echo   release   build obj/Release and bin/Release/$(APP)$(EXE)
-	@echo   clean     remove obj/ and bin/
-	@echo   rebuild   clean followed by all
-	@echo   install   $(INSTALL_HINT)
-	@echo   help      this message
+	@echo   all          build Debug and Release static libraries
+	@echo   debug        lib/Debug/lib$(APP).a
+	@echo   release      lib/Release/lib$(APP).a
+	@echo   demo         build test/demo (Debug)
+	@echo   demo-release build test/demo (Release)
+	@echo   demo-all     build both demo configurations
+	@echo   autotest     build the Debug demo and run synthetic tests
+	@echo   selftest     build the Debug demo and run library smoke tests
+	@echo   clean        remove obj/, lib/, bin/, test/demo build output
+	@echo   rebuild      clean followed by all
+	@echo   install      $(INSTALL_HINT)
+	@echo   help         this message
 	@echo   platform: $(PLATFORM)
 
 .PHONY: all debug release Debug Release clean rebuild help install uninstall \
-        stage_debug stage_release
+        demo demo-release demo-all autotest selftest
 
 # Do not leave a half-written object or binary behind after a failed recipe.
 .DELETE_ON_ERROR:

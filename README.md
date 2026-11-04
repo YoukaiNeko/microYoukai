@@ -53,11 +53,23 @@
 
 ## 构建
 
+引擎本身编译成**静态库**：
+
+```text
+lib/Debug/libmicroYoukai.a
+lib/Release/libmicroYoukai.a
+```
+
+可执行 Demo 是独立子项目 `test/demo`，链接上面的库。
+
 Windows（仓库自带 MinGW 和 SDL2，无需配置 PATH）：
 
 ```bat
 cd microYoukai
-.\win32sdk\MinGW\bin\mingw32-make.exe debug
+REM 只构建静态库
+.\win32sdk\MinGW\bin\mingw32-make.exe all
+REM 构建 Debug 库 + demo
+.\win32sdk\MinGW\bin\mingw32-make.exe demo
 bin\Debug\microYoukai.exe
 ```
 
@@ -65,7 +77,8 @@ POSIX：
 
 ```sh
 ./configure
-make debug
+make                 # 只构建静态库
+make demo            # 构建库 + Debug demo
 ./bin/Debug/microYoukai
 ```
 
@@ -73,13 +86,38 @@ make debug
 
 | 命令 | 说明 |
 |---|---|
-| `make debug` | 控制台版，`-O0 -g`，保留 `printf` |
-| `make release` | 优化版，`-O2 -s`；Windows 下是 GUI 程序 |
-| `make clean` | 删除 `obj/` 和 `bin/` |
-| `make rebuild` | clean + all |
+| `make` / `make all` | 构建 Debug/Release 静态库 |
+| `make debug` | `lib/Debug/libmicroYoukai.a` |
+| `make release` | `lib/Release/libmicroYoukai.a` |
+| `make demo` | 构建 Debug 静态库 + `bin/Debug/microYoukai` |
+| `make demo-release` | Release 库 + Release demo |
+| `make demo-all` | 两种配置的 demo |
+| `make autotest` | 构建 Debug demo 并跑合成事件测试 |
+| `make selftest` | 构建 Debug demo 并跑 SDL/GL 冒烟测试 |
+| `make clean` | 删除 `obj/`、`lib/`、`bin/`、`test/demo/obj/` |
+| `make rebuild` | clean + 静态库 |
 | `make help` | 列出目标 |
 
-Windows 上构建后会把运行期 DLL 复制到 `bin/Debug` / `bin/Release`，可原地运行。
+`build.bat` / `build.sh` 不带参数时构建静态库 + 两种配置的 demo。
+Windows 上 demo 构建后会把运行期 DLL 复制到 `bin/Debug` / `bin/Release`，
+可原地运行。
+
+### 作为静态库使用
+
+公开头文件在 `include/`，库在 `lib/<cfg>/`：
+
+```c
+#include "microYoukai.h"
+```
+
+链接时把库放在 SDL 库之前（静态库的未解析符号由后面的 SDL 库补上）：
+
+```text
+-Iinclude -Llib/Debug -lmicroYoukai -lSDL2 -lSDL2_image -lSDL2_ttf \
+-lSDL2_mixer -lopengl32 ...
+```
+
+`test/demo/Makefile` 是完整的链接示例，包含 MinGW/SDL2 路径和 XP 子系统设置。
 
 ## 运行
 
@@ -123,12 +161,14 @@ microYoukai/
 │   ├── game.h        玩法层 API 入口
 │   ├── core/         my_object / 窗口 / 渲染 / 场景 / 相机 / 事件 / 输入 ...
 │   └── game/         世界控件 / 像素 UI / my_camera_view
-├── src/              实现；main.c 是交互 demo
+├── src/              引擎实现（编译进静态库，不含 main）
+├── test/demo/        独立 demo 子项目：main.c + Makefile + README
 ├── docs/             api.md / camera.md / my_object.md / events.md
 ├── win32sdk/         内置 MinGW 与 SDL2/SDL2_image/ttf/mixer/gettext
-├── obj/              中间文件（按 Debug/Release 分目录）
-├── bin/              可执行文件与运行期 DLL
-├── Makefile          跨平台构建
+├── obj/              引擎中间文件（按 Debug/Release 分目录）
+├── lib/              静态库 libmicroYoukai.a（按 Debug/Release 分目录）
+├── bin/              demo 可执行文件与运行期 DLL
+├── Makefile          跨平台静态库/demo 构建
 ├── configure         POSIX 构建配置
 └── build.bat/.sh     进入目录并调用 make 的包装脚本
 ```
@@ -141,10 +181,12 @@ microYoukai/
 | [docs/camera.md](docs/camera.md) | **场景与相机**：`my_scene` / `my_camera` / `my_camera_view`、多机位、分屏/画中画、UI 与世界分离、坐标换算 |
 | [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机、与 Linux 内核的对照 |
 | [docs/events.md](docs/events.md) | 事件/输入的分层、派发规则、通知链、自动测试覆盖 |
+| [test/demo/README.md](test/demo/README.md) | demo 子项目的构建、链接方式和操作说明 |
 
 ## 最小代码
 
-> 仅示意，省略了全部错误处理；完整版见文档里的示例。
+> 仅示意，省略了全部错误处理；完整可构建版在
+> [`test/demo/main.c`](test/demo/main.c)，它链接静态库而不是重复编译引擎。
 
 ```c
 #include "microYoukai.h"

@@ -1,8 +1,10 @@
 /.vscode/
 /src/test/
-/test/
+/test/demo/obj/
+/test/demo/bin/
 /obj/
 /bin/
+/lib/
 /.idea/
 /win32sdk/
 

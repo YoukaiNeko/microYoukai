@@ -146,7 +146,10 @@ Windows：
 
 ```bat
 cd microYoukai
-.\win32sdk\MinGW\bin\mingw32-make.exe debug
+REM 静态库
+.\win32sdk\MinGW\bin\mingw32-make.exe all
+REM 库 + 可运行 demo
+.\win32sdk\MinGW\bin\mingw32-make.exe demo
 bin\Debug\microYoukai.exe
 ```
 
@@ -154,22 +157,43 @@ POSIX：
 
 ```sh
 ./configure
-make debug
+make                 # 静态库
+make demo            # 库 + Debug demo
 ./bin/Debug/microYoukai
 ```
 
-当前仓库的 `Makefile` 固定把 `src/main.c` 作为入口，编译出来的是**交互 demo**。
-要试上面的最小程序，把它存成 `src/main.c` 再 `make debug`；或者把引擎源码
-（`src/*.c` 中除 `main.c` 以外的文件）加进你自己的工程。
+当前仓库的结构是：
+
+```text
+src/*.c                 -> lib/<cfg>/libmicroYoukai.a
+test/demo/main.c        -> bin/<cfg>/microYoukai[.exe]
+```
+
+`src/` 不再包含 `main.c`。可运行的程序在 `test/demo`，它只 include
+`include/`、链接静态库和 SDL2，不重新编译引擎源码。要试上面的最小程序，
+把 `main.c` 放到自己的工程里，链接 `libmicroYoukai.a` 即可；
+`test/demo/Makefile` 是完整的链接示例。
 
 > **Windows 入口签名**：`microYoukai.h` 会带进 `SDL.h`，SDL2 的 `SDL_main` 会把
 > `main` 宏替换成 `SDL_main`，所以入口要写成
 > `int main(int argc, char* argv[])`，不能用 `int main(void)`（会报
 > `conflicting types for 'SDL_main'`）。本文的完整示例都按前者写。
 
-- `make debug`：带控制台，保留 `printf`，无优化；
-- `make release`：`-O2 -s`，Windows 下是 GUI 程序（没有控制台）；
-- 运行时 DLL 会由 Makefile 复制到 `bin/Debug` / `bin/Release`，可原地运行。
+- `make debug` / `make release`：只构建静态库；
+- `make demo` / `make demo-release`：构建对应配置的库和 demo；
+- `make autotest` / `make selftest`：构建 Debug demo 并运行；
+- Windows 的运行时 DLL 由 `test/demo/Makefile` 复制到
+  `bin/Debug` / `bin/Release`，可原地运行。
+
+链接自己的程序时，公开头文件在 `include/`，静态库在 `lib/<cfg>/`。
+把 `-lmicroYoukai` 放在 SDL 库前面：
+
+```text
+-Iinclude -Llib/Debug -lmicroYoukai \
+-lSDL2 -lSDL2_image -lSDL2_ttf -lSDL2_mixer -lopengl32 ...
+```
+
+`test/demo/Makefile` 是完整的 MinGW/POSIX 链接示例。
 
 ### 1.3 Demo 操作
 
@@ -305,7 +329,8 @@ y' = b*x + d*y + f
 - **单线程**：事件、渲染、对象生命周期都必须在主线程。`my_ref` 不是原子操作。
 - **单窗口**：一个进程只允许一个 `my_window`，第二次 `my_window_new` 返回 `NULL`。
 - 引擎接管 SDL 的 video 子系统；`my_window_destroy` 会 `SDL_QuitSubSystem(SDL_INIT_VIDEO)`。
-- 音频、国际化库没有封装，需要时自己初始化（参考 `src/main.c` 的 `--selftest`）。
+- 音频、国际化库没有封装，需要时自己初始化（参考
+  `test/demo/main.c` 的 `--selftest`）。
 
 ### 2.6 OpenGL 要求
 
@@ -1827,7 +1852,7 @@ while (!my_window_should_close(win)) {
 - `my_ui` 的生命周期跟着窗口：窗口销毁会销毁整棵 UI 子树；
 - Demo 的设置菜单用**第二个 `my_ui` 根**（`z=2000`）+ 全屏 `pickable=1`
   背景做模态：主 UI 被挡住，`ESC`/背景点击/`Close` 关闭。可以参考
-  `src/main.c` 里的 `demo_settings_*`；
+  `test/demo/main.c` 里的 `demo_settings_*`；
 - `my_camera_view` 也是 UI 控件（默认 `z=-1000`、`alpha=0`、`pickable=1`）：
   它不画自己，只负责接住指针并把事件转发给 scene。世界对象不在 UI 树里，
   UI 永远画在相机区域之后。
@@ -1926,9 +1951,9 @@ my_object_put(&obj->base);                             /* count = 0，释放 */
 
 下面是一个可运行的**旧式窗口内场景**示例：WASD/左摇杆移动、按钮改色、
 滑块缩放、R/Y 重置、ESC 退出。它把世界对象直接挂在窗口下，仍然兼容，
-但没有相机/多机位；`src/main.c` 现在已改为 `my_scene + my_camera +
+但没有相机/多机位；`test/demo/main.c` 现在已改为 `my_scene + my_camera +
 my_camera_view` 结构。新项目请先看 [camera.md](camera.md)，那里的结构和
-`src/main.c` 一致。
+`test/demo/main.c` 一致。
 
 ```c
 #include "microYoukai.h"
