@@ -534,11 +534,25 @@ void my_window_present(my_window* self) {
 int my_window_set_fullscreen(my_window* self, int on) {
     int w = 0;
     int h = 0;
+    int ret;
 
     if (!my_window_valid(self) || self->window == NULL) {
         return MY_EINVAL;
     }
-    if (SDL_SetWindowFullscreen(self->window, on ? SDL_WINDOW_FULLSCREEN : 0) != 0) {
+
+    if (on) {
+        /* 先试独占全屏；某些驱动/分辨率不支持 ChangeDisplaySettingsEx，
+         * 这时退回桌面全屏（无分辨率切换，Windows 上更可靠）。 */
+        ret = SDL_SetWindowFullscreen(self->window, SDL_WINDOW_FULLSCREEN);
+        if (ret != 0) {
+            SDL_ClearError();
+            ret = SDL_SetWindowFullscreen(self->window,
+                                          SDL_WINDOW_FULLSCREEN_DESKTOP);
+        }
+    } else {
+        ret = SDL_SetWindowFullscreen(self->window, 0);
+    }
+    if (ret != 0) {
         return MY_EINVAL;
     }
     self->fullscreen = on != 0;

@@ -626,7 +626,7 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 | `my_window_dispatcher(self)` | `my_dispatcher*` | 窗口内嵌的派发器 |
 | `my_window_make_current(self)` | `int` | 绑定 GL 上下文；渲染器会自动调 |
 | `my_window_present(self)` | `void` | 交换缓冲 |
-| `my_window_set_fullscreen(self, on)` | `int` | 全屏切换；成功后刷新视口 |
+| `my_window_set_fullscreen(self, on)` | `int` | 全屏切换；独占失败时回退桌面全屏，成功后刷新视口 |
 
 推荐的每帧顺序：
 
@@ -645,6 +645,11 @@ SDL_Delay(16);                  /* 5. 约 60fps；或用自己的计时器 */
 `my_window_pump` 会一次性抽干 SDL 队列，然后统一 `flush` 派发。队列容量
 `MY_DISPATCH_QUEUE_MAX`（64）；一次泵入超过 64 个事件时会丢最旧的，
 `my_dispatcher_dropped()` 可以查丢弃计数。
+
+`my_window_set_fullscreen(on)` 先尝试 `SDL_WINDOW_FULLSCREEN`；某些驱动/
+分辨率会报 `ChangeDisplaySettingsEx() failed`，这时自动回退到
+`SDL_WINDOW_FULLSCREEN_DESKTOP`（桌面全屏，不切分辨率），所以设置菜单里的
+Fullscreen 开关在普通 Windows 桌面上也能生效。
 
 关闭行为：
 

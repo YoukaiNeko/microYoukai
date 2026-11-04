@@ -753,12 +753,11 @@ static int settings_fullscreen_clicked(my_object* self, my_event* ev,
         scene->fullscreen_on = on;
         (void)my_ui_button_set_text(scene->settings_fullscreen,
                                     on ? "Fullscreen: ON" : "Fullscreen: OFF");
-        if (scene->settings_backdrop != NULL) {
-            (void)my_ui_widget_set_rect(&scene->settings_backdrop->base,
-                                        0.0, 0.0,
-                                        (double)scene->window->pixel_width,
-                                        (double)scene->window->pixel_height);
-        }
+        demo_settings_layout(scene);
+        my_ui_update(scene->settings_ui);
+        printf("[demo] fullscreen %s\n", on ? "on" : "off");
+    } else {
+        printf("[demo] fullscreen failed: %s\n", SDL_GetError());
     }
     return MY_EV_CONSUMED;
 }
@@ -1722,6 +1721,17 @@ static int run_autotest(void) {
             ok &= click_ui_button(self, scene->settings_grid) == 0;
             auto_check(scene->show_grid == grid_before,
                        "settings grid toggle restores");
+        }
+
+        if (scene->settings_fullscreen != NULL) {
+            ok &= click_ui_button(self, scene->settings_fullscreen) == 0;
+            auto_check(scene->fullscreen_on == 1 &&
+                       (SDL_GetWindowFlags(self->window) & SDL_WINDOW_FULLSCREEN) != 0,
+                       "settings fullscreen enters fullscreen");
+            ok &= click_ui_button(self, scene->settings_fullscreen) == 0;
+            auto_check(scene->fullscreen_on == 0 &&
+                       (SDL_GetWindowFlags(self->window) & SDL_WINDOW_FULLSCREEN) == 0,
+                       "settings fullscreen exits fullscreen");
         }
 
         ok &= push_key(self, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
