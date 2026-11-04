@@ -4,10 +4,10 @@
  * 只在文本/字体变化时重新 TTF 渲染 + 上传纹理；颜色/透明度直接走
  * my_game_obj 的 render props，不需要重建。
  * =========================================================================== */
-#include "my_text.h"
+#include "core/my_text.h"
 
-#include "my_texture.h"
-#include "my_window.h"
+#include "core/my_texture.h"
+#include "core/my_window.h"
 
 #include <stdlib.h>
 #include <string.h>

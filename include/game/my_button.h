@@ -8,7 +8,7 @@
 #ifndef MICRO_YOUKAI_MY_BUTTON_H
 #define MICRO_YOUKAI_MY_BUTTON_H
 
-#include "my_game_obj.h"
+#include "../core/my_game_obj.h"
 
 #define MY_BUTTON_MAGIC 0x4D594254u     /* 'MYBT' */
 

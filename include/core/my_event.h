@@ -152,6 +152,7 @@ typedef struct my_pick_item {
 
 struct my_dispatcher {
     struct my_window* window;
+    my_game_obj* root;          /* 事件树的根：窗口（UI）或 my_scene（世界） */
 
     my_event queue[MY_DISPATCH_QUEUE_MAX];
     int queue_head;
@@ -164,6 +165,7 @@ struct my_dispatcher {
     my_game_obj* pressed;       /* 指针捕获的目标 */
 
     my_list_head notifiers;
+    my_list_head active_link;   /* 引擎内部的“所有派发器”链表，用于清理弱引用 */
 
     my_pick_item* picks;        /* 拾取缓存：按 world_z 排好序的对象列表 */
     int pick_count;
@@ -181,6 +183,10 @@ struct my_dispatcher {
 void my_dispatcher_init(my_dispatcher* self, struct my_window* window);
 void my_dispatcher_free(my_dispatcher* self);
 
+/* 改变事件树的根。窗口派发器默认根是窗口；my_scene 的派发器根是 scene。
+ * root == NULL 时退回 window。切换根会让拾取缓存失效。 */
+void my_dispatcher_set_root(my_dispatcher* self, my_game_obj* root);
+
 void my_dispatcher_push(my_dispatcher* self, const my_event* ev);
 int  my_dispatcher_flush(my_dispatcher* self);
 int  my_dispatcher_dispatch_now(my_dispatcher* self, my_event* ev);
@@ -194,6 +200,9 @@ my_game_obj* my_dispatcher_focus(const my_dispatcher* self);
 my_game_obj* my_dispatcher_hover(const my_dispatcher* self);
 my_game_obj* my_dispatcher_pressed(const my_dispatcher* self);
 void my_dispatcher_set_focus(my_dispatcher* self, my_game_obj* obj);
+void my_dispatcher_clear_hover(my_dispatcher* self);
+/* 窗口失焦/指针离开窗口时用：丢掉 hover 和 pressed，避免拖拽卡死 */
+void my_dispatcher_clear_pointer(my_dispatcher* self);
 my_game_obj* my_dispatcher_pick(my_dispatcher* self, double wx, double wy);
 
 unsigned int my_dispatcher_dropped(const my_dispatcher* self);

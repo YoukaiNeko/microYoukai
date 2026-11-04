@@ -1,12 +1,14 @@
 # microYoukai 用户 API 手册
 
-> 对应头文件：`include/`（统一入口 [`my_engine.h`](../include/my_engine.h)）
+> 对应头文件：`include/`（统一入口 [`microYoukai.h`](../include/microYoukai.h)；
+> 底层 [`core.h`](../include/core.h)、玩法层 [`game.h`](../include/game.h)）
 > 对应实现：`src/`
 > 目标平台：Windows XP 及以上、POSIX；SDL2 + OpenGL 2.0+
 > 读者：使用引擎写游戏、工具或自定义控件的人。
 >
 > 本文只讲**怎么用**。对象模型的设计理由见 [my_object.md](my_object.md)，
-> 事件系统的分层与派发细节见 [events.md](events.md)。
+> 事件系统的分层与派发细节见 [events.md](events.md)，
+> 场景/相机的完整架构与多机位示例见 [camera.md](camera.md)。
 
 ---
 
@@ -18,7 +20,7 @@
 4. [my_object：对象与场景树](#4-my_object对象与场景树)
 5. [my_game_obj：几何节点](#5-my_game_obj几何节点)
 6. [my_window：窗口与帧循环](#6-my_window窗口与帧循环)
-7. [my_renderer：渲染器](#7-my_renderer渲染器)
+7. [my_renderer：渲染器与相机 pass](#7-my_renderer渲染器)
 8. [my_texture：纹理](#8-my_texture纹理)
 9. [my_event：事件、监听器、派发器](#9-my_event事件监听器派发器)
 10. [my_input：输入映射](#10-my_input输入映射)
@@ -37,7 +39,7 @@
 ### 1.1 最小程序
 
 ```c
-#include "my_engine.h"
+#include "microYoukai.h"
 
 #include <stdio.h>
 
@@ -45,6 +47,10 @@ int main(int argc, char* argv[])
 {
     my_window* win;
     my_renderer* renderer;
+    my_scene* world;
+    my_camera* cam;
+    my_ui* ui;
+    my_camera_view* view;
     my_game_obj* box;
 
     (void)argc;
@@ -63,42 +69,76 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    /* 1. 虚拟世界：对象挂在 scene 下，不挂窗口 */
+    world = my_scene_new(win, "world");
     box = my_game_obj_new("box", 2.0, 2.0);
-    if (box == NULL) {
+    if (world == NULL || box == NULL) {
+        fprintf(stderr, "world: %s\n", SDL_GetError());
+        if (box != NULL) {
+            my_object_destroy(&box->base);
+        }
+        my_scene_destroy(world);
         my_renderer_free(renderer);
         my_window_destroy(win);
         return 1;
     }
-    my_game_obj_set_position(box, 6.4, 3.0);
+    my_game_obj_set_position(box, 6.4, 4.8);
     my_game_obj_set_color(box, 0.90, 0.40, 0.20, 1.0);
-
-    if (my_game_obj_add_child((my_game_obj*)win, box) != MY_OK) {
+    if (my_game_obj_add_child((my_game_obj*)world, box) != MY_OK) {
         my_object_destroy(&box->base);
+        my_scene_destroy(world);
         my_renderer_free(renderer);
         my_window_destroy(win);
         return 1;
     }
-    /* 加进场景树后所有权归窗口；box 仍可当"借用的指针"使用 */
+
+    /* 2. 机位 + 屏幕显示区域（UI 控件，默认全屏） */
+    cam = my_camera_new("main");
+    my_camera_set_position(cam, 6.4, 4.8);
+    my_camera_set_view_height(cam, 9.6);
+
+    ui = my_ui_new(win);
+    view = my_camera_view_new_fullscreen(ui, cam, world);
+    if (cam == NULL || ui == NULL || view == NULL) {
+        fprintf(stderr, "camera: %s\n", SDL_GetError());
+        my_camera_view_destroy(view);
+        my_scene_destroy(world);
+        my_camera_destroy(cam);
+        my_renderer_free(renderer);
+        my_window_destroy(win);
+        return 1;
+    }
 
     while (!my_window_should_close(win)) {
         my_window_pump(win);
+        my_camera_update(cam, 1.0 / 60.0);
+        my_ui_update(ui);
 
         if (my_renderer_begin(renderer, 1) == MY_OK) {
-            my_renderer_draw_children(renderer, (my_game_obj*)win);
+            my_camera_view_draw(view, renderer);
+            my_renderer_draw_ui(renderer, (my_game_obj*)ui);
             my_renderer_end(renderer);
         }
         my_window_present(win);
         SDL_Delay(16);
     }
 
+    my_camera_view_destroy(view);
+    my_scene_destroy(world);
+    my_camera_destroy(cam);
     my_renderer_free(renderer);
     my_window_destroy(win);
     return 0;
 }
 ```
 
-这个程序画出 2m × 2m 的橙色方块，位置 `(6.4, 3.0)`，大致在视口中间偏下。
+这个程序在 800×600 下画出 12.8 × 9.6m 的可见世界，橙色方块 2m × 2m
+位于 `(6.4, 4.8)`。相机显示区域是全屏 UI 控件；UI 永远在世界上方。
 `ESC` 或点关闭按钮退出，由窗口内置的默认监听器处理。
+
+> 旧的“世界对象直接挂窗口、用 `my_renderer_draw_children(window)` 画”的
+> 写法仍然兼容，但没有多机位和世界/UI 分离。新项目建议按上面的 scene +
+> camera + camera_view 结构写。完整说明见 [camera.md](camera.md)。
 
 ### 1.2 构建与运行
 
@@ -122,7 +162,7 @@ make debug
 要试上面的最小程序，把它存成 `src/main.c` 再 `make debug`；或者把引擎源码
 （`src/*.c` 中除 `main.c` 以外的文件）加进你自己的工程。
 
-> **Windows 入口签名**：`my_engine.h` 会带进 `SDL.h`，SDL2 的 `SDL_main` 会把
+> **Windows 入口签名**：`microYoukai.h` 会带进 `SDL.h`，SDL2 的 `SDL_main` 会把
 > `main` 宏替换成 `SDL_main`，所以入口要写成
 > `int main(int argc, char* argv[])`，不能用 `int main(void)`（会报
 > `conflicting types for 'SDL_main'`）。本文的完整示例都按前者写。
@@ -141,6 +181,10 @@ make debug
 | 右上角 `Settings` | 打开像素 UI 设置菜单 |
 | 设置菜单 | Move speed / Player scale 滑块、Grid / Fullscreen 开关、Close |
 | `R` / 手柄 `Y` | 重置 |
+| `C` | 开关相机跟随玩家 |
+| `Z` | 相机复位（世界中心、1x、0°） |
+| `+` / `-` / 鼠标滚轮 | 相机拉近/拉远（改变可见高度） |
+| `Q` / `E` | 相机滚转 |
 | `ESC` | 关闭设置菜单；菜单关闭时退出 |
 
 命令行参数：`--frames N`（跑 N 帧退出）、`--shot out.png`（第二帧存图）、
@@ -185,22 +229,31 @@ if (my_object_add_child(parent, child) != MY_OK) {
 | 长度 | **米**（`double`） |
 | 角度 | **度**，逆时针为正 |
 | 时间 | 秒（`float delta`）或毫秒（`event.time_ms`） |
-| 世界坐标 | 原点在视口**左下角**，y 轴向上 |
+| 世界坐标 | 虚拟世界的绝对值，单位米；原点由场景自己决定（不一定是屏幕左下角） |
+| 屏幕空间 | 窗口 UI 坐标，原点在视口**左下角**，y 轴向上 |
 | 像素坐标 | 原点在窗口**左上角**，y 轴向下（SDL 风格） |
-| 视口 | 默认宽 `12.8m`，高按窗口像素宽高比推导 |
+| 相机 | 可见高度 `view_height`，宽度由显示矩形宽高比推导 |
 | 锚点 | `0..1`，默认 `(0.5, 0.5)` 即中心 |
 
-渲染和命中测试用的换算：
+窗口/UI 的换算（屏幕空间）：
 
 ```text
 ppm   = pixel_width / view_width          （像素/米）
 view_height = view_width * pixel_height / pixel_width
-world_x = px / ppm
-world_y = (pixel_height - py) / ppm
+screen_x = px / ppm
+screen_y = (pixel_height - py) / ppm
 ```
 
-窗口像素尺寸变化（拖边框、全屏）只会改变 `ppm` 和视口高度，
-**不会改变任何对象的 `width/height`**——它们永远是米。
+相机世界坐标的换算不同，必须通过显示矩形：
+
+```c
+my_camera_view_pixel_to_world(view, px, py, &wx, &wy);
+my_camera_view_world_to_pixel(view, wx, wy, &px, &py);
+```
+
+窗口像素尺寸变化（拖边框、全屏）只会改变 `ppm` 和屏幕空间高度，
+**不会改变任何对象的 `width/height`**——它们永远是米。相机 view 的高度
+由 `my_camera.view_height` 决定，不随窗口比例变化；横向可见宽度会变。
 
 `my_mat2x3` 是行向量约定的 2D 仿射矩阵：
 
@@ -218,7 +271,10 @@ y' = b*x + d*y + f
 - 每个派生结构体的**第一个成员**是基类（偏移 0），向上转型直接强转，
   向下转型用 `MY_CONTAINER_OF`。
 - 每个对象带 `magic`；公开 API 入口先校验，误传类型时安全返回。
-- 一个类型一对文件：`include/my_x.h` + `src/my_x.c`。
+- 一个类型一对文件：底层 `include/core/my_x.h`，玩法层 `include/game/my_x.h`，
+  实现统一在 `src/my_x.c`；
+- 分层入口：`core.h`（底层）、`game.h`（玩法）、`microYoukai.h`（全部，
+  品牌名保留 CamelCase）。
 
 ### 2.4 所有权：谁负责释放
 
@@ -268,32 +324,52 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 
 ## 3. 头文件与模块
 
-| 头文件 | 主要类型 | 职责 | 依赖 |
-|---|---|---|---|
-| [`my_object.h`](../include/my_object.h) | `my_object`、`my_object_ops`、`my_list_head` | 根对象、引用计数、场景树、回调分发 | — |
-| [`my_game_obj.h`](../include/my_game_obj.h) | `my_game_obj`、`my_mat2x3`、`my_render_props` | 几何节点、局部/世界变换、渲染属性 | `my_object.h` |
-| [`my_window.h`](../include/my_window.h) | `my_window` | SDL 窗口、GL 上下文、帧循环、坐标换算 | `my_game_obj.h`、`my_event.h`、SDL2 |
-| [`my_renderer.h`](../include/my_renderer.h) | `my_renderer` | GLSL 程序、场景遍历、排序绘制、调试线 | `my_window.h` |
-| [`my_texture.h`](../include/my_texture.h) | `my_texture` | 图片 → GL 纹理，引用计数 | `my_object.h`、SDL2_image |
-| [`my_font.h`](../include/my_font.h) | `my_font` | TTF 字体，引用计数 | `my_object.h`、SDL2_ttf |
-| [`my_text.h`](../include/my_text.h) | `my_text` | 文本节点：字体 + 字符串 → 纹理 | `my_font.h`、`my_game_obj.h`、`my_texture.h` |
-| [`my_ui.h`](../include/my_ui.h) | `my_ui`、`my_ui_widget`、`my_ui_rect`、`my_ui_panel` | 像素 UI 根、布局、面板 | `my_game_obj.h` |
-| [`my_ui_label.h`](../include/my_ui_label.h) | `my_ui_label` | 像素文字标签 | `my_ui.h`、`my_text.h` |
-| [`my_ui_button.h`](../include/my_ui_button.h) | `my_ui_button` | 像素按钮 | `my_ui.h`、`my_text.h` |
-| [`my_ui_slider.h`](../include/my_ui_slider.h) | `my_ui_slider` | 像素滑块 | `my_ui.h` |
-| [`my_event.h`](../include/my_event.h) | `my_event`、`my_listener`、`my_notifier`、`my_dispatcher` | 事件值对象、监听器、通知链、派发 | `my_game_obj.h` |
-| [`my_input.h`](../include/my_input.h) | `my_input` | 键盘/鼠标/手柄 → 具名动作 | `my_event.h` |
-| [`my_button.h`](../include/my_button.h) | `my_button` | 最小按钮控件 | `my_game_obj.h` |
-| [`my_slider.h`](../include/my_slider.h) | `my_slider` | 最小滑块控件 | `my_game_obj.h` |
-| [`my_engine.h`](../include/my_engine.h) | — | 统一入口，只做 include | 以上全部 |
+### 3.1 底层 core
 
-默认只包含 `my_engine.h` 即可。想控制编译依赖时，按需包含单个头文件：
+| 头文件 | 主要类型 | 职责 |
+|---|---|---|
+| [`core/my_object.h`](../include/core/my_object.h) | `my_object`、`my_object_ops`、`my_list_head` | 根对象、引用计数、场景树、回调分发 |
+| [`core/my_game_obj.h`](../include/core/my_game_obj.h) | `my_game_obj`、`my_mat2x3`、`my_render_props` | 几何节点、局部/世界变换、渲染属性 |
+| [`core/my_window.h`](../include/core/my_window.h) | `my_window` | SDL 窗口、GL 上下文、帧循环、坐标换算 |
+| [`core/my_scene.h`](../include/core/my_scene.h) | `my_scene` | 独立于窗口的虚拟世界根 + 世界派发器 |
+| [`core/my_camera.h`](../include/core/my_camera.h) | `my_camera` | 2D 正交机位：中心、旋转、可见高度、跟随 |
+| [`core/my_renderer.h`](../include/core/my_renderer.h) | `my_renderer` | GLSL 程序、场景遍历、相机 pass、排序绘制、调试线 |
+| [`core/my_texture.h`](../include/core/my_texture.h) | `my_texture` | 图片 → GL 纹理，引用计数 |
+| [`core/my_font.h`](../include/core/my_font.h) | `my_font` | TTF 字体，引用计数 |
+| [`core/my_text.h`](../include/core/my_text.h) | `my_text` | 文本节点：字体 + 字符串 → 纹理 |
+| [`core/my_event.h`](../include/core/my_event.h) | `my_event`、`my_listener`、`my_notifier`、`my_dispatcher` | 事件值对象、监听器、通知链、派发 |
+| [`core/my_input.h`](../include/core/my_input.h) | `my_input` | 键盘/鼠标/手柄 → 具名动作 |
+
+### 3.2 玩法层 game
+
+| 头文件 | 主要类型 | 职责 |
+|---|---|---|
+| [`game/my_button.h`](../include/game/my_button.h) | `my_button` | 世界空间按钮控件 |
+| [`game/my_slider.h`](../include/game/my_slider.h) | `my_slider` | 世界空间滑块控件 |
+| [`game/my_ui.h`](../include/game/my_ui.h) | `my_ui`、`my_ui_widget`、`my_ui_rect`、`my_ui_panel` | 像素 UI 根、布局、面板 |
+| [`game/my_ui_label.h`](../include/game/my_ui_label.h) | `my_ui_label` | 像素文字标签 |
+| [`game/my_ui_button.h`](../include/game/my_ui_button.h) | `my_ui_button` | 像素按钮 |
+| [`game/my_ui_slider.h`](../include/game/my_ui_slider.h) | `my_ui_slider` | 像素滑块 |
+| [`game/my_camera_view.h`](../include/game/my_camera_view.h) | `my_camera_view` | 相机在屏幕上的像素矩形（UI 控件） |
+
+### 3.3 统一入口
+
+| 头文件 | 内容 |
+|---|---|
+| [`core.h`](../include/core.h) | 只包含 core 层 |
+| [`game.h`](../include/game.h) | 包含 core + 玩法层 |
+| [`microYoukai.h`](../include/microYoukai.h) | 全部（品牌名，保留 CamelCase） |
+
+默认只包含 `microYoukai.h` 即可。想控制编译依赖时：
 
 ```c
-#include "my_window.h"      /* 已经带进 my_game_obj.h / my_event.h */
-#include "my_renderer.h"
-#include "my_texture.h"
+#include "core.h"           /* 只用底层：对象/窗口/渲染/事件/输入 */
+#include "game.h"           /* 玩法层，会自动带进 core */
+#include "core/my_window.h" /* 也可以直接包含单个模块 */
 ```
+
+头文件按目录组织，但不需要额外 `-I` 子目录：只加 `-Iinclude` 即可，
+`core/` 和 `game/` 之间用相对路径引用。
 
 模块依赖方向（箭头指向被依赖者）：
 
@@ -301,15 +377,22 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 my_input ──→ my_event ──→ my_game_obj ──→ my_object
                 ↑              ↑
 my_window ──────┴──────────────┘
-    ↑
-my_renderer ──→ my_texture ──→ my_object
+
+my_renderer ──→ my_window / my_scene / my_camera / my_texture
+my_texture ──→ my_object
 
 my_text ──→ my_font / my_game_obj / my_texture
+my_scene ──→ my_event
+my_camera ──→ my_game_obj
 my_ui ──→ my_game_obj
 my_ui_label / my_ui_button / my_ui_slider ──→ my_ui / my_text
+my_camera_view ──→ my_ui / my_camera / my_scene
 my_button ──→ my_game_obj
 my_slider ──→ my_game_obj
 ```
+
+窗口树只放 UI；世界对象挂在 `my_scene` 下。`my_camera_view` 是两者的桥：
+屏幕上是 UI 矩形，指针进入后把坐标换算成世界坐标再转发给 scene。
 
 ---
 
@@ -597,8 +680,12 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 
 ## 6. my_window：窗口与帧循环
 
-`my_window` 继承 `my_game_obj`，是场景树的根，也是 SDL 窗口 + OpenGL 上下文的
-持有者。它**不负责绘制场景**，绘制交给 `my_renderer`。
+`my_window` 继承 `my_game_obj`，是 **UI 场景树**的根，也是 SDL 窗口 + OpenGL
+上下文的持有者。它**不负责绘制场景**，绘制交给 `my_renderer`。
+
+> 新架构下，虚拟世界对象挂在独立的 `my_scene` 下，窗口树下只放 UI
+> （包括 `my_camera_view`）。旧的“世界对象直接挂窗口”写法仍然能画，
+> 但没有相机、多机位和世界/UI 分离。推荐从 [camera.md](camera.md) 开始。
 
 ### 6.1 创建与销毁
 
@@ -632,15 +719,26 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 
 ```c
 my_input_begin_frame(input);    /* 1. 清上一帧的边沿 */
-my_window_pump(win);            /* 2. 泵事件 + 派发 */
-/* 3. 更新游戏状态（读 input、改对象） */
+my_window_pump(win);            /* 2. 泵事件 + 派发（UI 或 scene） */
+/* 3. 更新游戏状态（读 input、改对象、my_camera_update） */
+my_ui_update(ui);
+
 if (my_renderer_begin(renderer, 1) == MY_OK) {
-    my_renderer_draw_children(renderer, (my_game_obj*)win);
+    /* 4a. 相机 pass：世界画在 view 的矩形里 */
+    my_camera_view_begin_render(view, renderer, 1);
+    my_renderer_draw_children(renderer, (my_game_obj*)world);
+    my_camera_view_end_render(view, renderer);
+
+    /* 4b. UI pass：整窗口，最后覆盖 */
+    my_renderer_draw_ui(renderer, (my_game_obj*)ui);
     my_renderer_end(renderer);
 }
-my_window_present(win);         /* 4. 交换缓冲 */
-SDL_Delay(16);                  /* 5. 约 60fps；或用自己的计时器 */
+my_window_present(win);         /* 5. 交换缓冲 */
+SDL_Delay(16);                  /* 6. 约 60fps；或用自己的计时器 */
 ```
+
+如果暂时不用场景/相机，也可以用旧的 `my_renderer_draw_children(win)` 画窗口树；
+但世界对象和 UI 会混在一起，没有多机位。
 
 `my_window_pump` 会一次性抽干 SDL 队列，然后统一 `flush` 派发。队列容量
 `MY_DISPATCH_QUEUE_MAX`（64）；一次泵入超过 64 个事件时会丢最旧的，
@@ -668,8 +766,8 @@ Fullscreen 开关在普通 Windows 桌面上也能生效。
 | `my_window_set_view_width(self, metres)` | 设置视口宽度；高度按宽高比重算 |
 | `my_window_ppm(self)` | 像素/米 |
 | `my_window_view_height(self)` | 视口高度（米） |
-| `my_window_pixel_to_world(self, px, py, &wx, &wy)` | 左上原点的像素 → 左下原点的世界（米） |
-| `my_window_world_to_pixel(self, wx, wy, &px, &py)` | 世界（米）→ 像素 |
+| `my_window_pixel_to_world(self, px, py, &wx, &wy)` | 左上原点的像素 → 屏幕空间（UI 坐标，米） |
+| `my_window_world_to_pixel(self, wx, wy, &px, &py)` | 屏幕空间（UI 坐标，米）→ 像素 |
 | `my_window_sdl(self)` | 取出原始 `SDL_Window*`（逃生口） |
 
 ```c
@@ -682,9 +780,15 @@ my_window_world_to_pixel(win, 6.4, 3.0, &px, &py);
 
 注意：
 
-- 像素坐标原点是左上角，`py=0` 对应窗口顶部；世界坐标 `y` 向上；
+- 像素坐标原点是左上角，`py=0` 对应窗口顶部；`y` 向上；
 - `world_to_pixel` 使用 `int` 截断，边界处可能差 1 像素；
-- 视口宽度固定意味着缩放窗口会改变“可见的米数高度”，但不会缩放对象。
+- **窗口的 `pixel_to_world` 是屏幕空间（UI 坐标），不是相机世界坐标**：
+  相机区域要用 `my_camera_view_pixel_to_world()`，见 [camera.md](camera.md)；
+- 窗口视口宽度固定意味着缩放窗口会改变“可见的米数高度”，但不会缩放 UI；
+- 4:3 窗口的视口高度是 `12.8 * 3/4 = 9.6m`，16:9 全屏只有
+  `12.8 * 9/16 = 7.2m`。如果直接在窗口下摆世界对象，固定 `y=8` 在 16:9
+  全屏会跑到视口上方。现在世界对象应放在 `my_scene` 里，由 `my_camera`
+  的 `view_height` 控制可见范围。
 
 ### 6.4 公开字段
 
@@ -759,7 +863,10 @@ my_window_present(win);
 - `begin` 会设置 `glViewport`、正交投影、`GL_BLEND`（src alpha / one-minus-src-alpha），
   并关闭深度测试和背面剔除；每帧的 `objects` / `calls` 统计在这里清零。
 - `end` **不交换缓冲**；交换由 `my_window_present` 负责。
-- `draw_children(window)` 是常用形式：窗口本身不画，只画场景里的对象。
+- `draw_children(window)` 是旧式窗口内场景的常用形式：窗口本身不画，只画
+  窗口子树。新结构里世界挂在 `my_scene`，要在相机 pass 里
+  `draw_children(scene)` 或 `my_renderer_draw_scene(scene)`；UI 用
+  `my_renderer_draw_ui(ui)`。
   `draw_tree(window)` 会把窗口自己也画出来（默认白色铺满视口），一般不要。
 - 返回值是**收集到的对象数**，不是 draw call 数；`begin` 里的统计才是实际
   绘制数（`my_renderer_object_count` / `my_renderer_draw_calls`）。
@@ -798,6 +905,90 @@ my_renderer_draw_lines(renderer, lines, 4, 0.8, 0.2, 0.2, 1.0);
 | `my_renderer_gl_renderer(self)` | `const char*` | `GL_RENDERER` 字符串 |
 
 统计从最近一次 `my_renderer_begin` 开始累计；`free` 后不要再用。
+
+### 7.5 相机 pass 与多机位
+
+世界对象不再直接挂在窗口下，而是挂在 `my_scene`；`my_camera_view` 是窗口里
+的 UI 矩形，负责把 scene 画进这个矩形。完整说明见 [camera.md](camera.md)。
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `my_renderer_begin_camera(r, camera, px, py, pw, ph, clear)` | `int` | 设置 viewport/scissor、相机投影和 view；`px/py` 是窗口左上原点的像素 |
+| `my_renderer_end_camera(r)` | `void` | 恢复整窗口视口、关闭 scissor、切回 UI 投影 |
+| `my_renderer_draw_scene(r, scene)` | `int` | 画 scene 的子节点（不画 scene 自己） |
+| `my_renderer_draw_camera(r, camera, scene, px, py, pw, ph)` | `int` | `begin_camera + draw_scene + end_camera` 的便捷版 |
+| `my_renderer_draw_ui(r, ui_root)` | `int` | 整窗口 UI 投影 + identity view，画 UI 子树 |
+
+典型一帧：
+
+```c
+my_renderer_begin(r, 1);
+
+my_camera_view_begin_render(main_view, r, 1);
+my_renderer_draw_children(r, (my_game_obj*)world);
+my_camera_view_end_render(main_view, r);
+
+/* 第二个机位可以继续画；后画的覆盖先画的 */
+my_camera_view_draw(pip_view, r);
+
+my_renderer_draw_ui(r, (my_game_obj*)ui);
+my_renderer_end(r);
+```
+
+`my_camera_view` 是像素矩形 UI 控件，默认 `z=-1000`、`alpha=0`、`pickable=1`：
+它不参与 UI 绘制，但会接住指针，把事件换算成世界坐标后转发给 scene。UI 永远
+画在相机区域之后，所以菜单可以盖住世界。
+
+> 相机 pass 用 `glViewport + glScissor`，不是 FBO；Windows XP 的 GL 2.0 驱动
+> 也能用。**显示矩形本身**不能旋转/做后处理（相机内容可以旋转），但分屏、
+> 画中画、小地图都足够。
+
+### 7.6 my_scene / my_camera / my_camera_view 速查
+
+**my_scene**
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `my_scene_new(window, name)` | `my_scene*` | 独立世界根；世界对象用 `my_game_obj_add_child` 挂进来 |
+| `my_scene_destroy(self)` | `void` | 递归销毁世界对象并放掉调用者引用 |
+| `my_scene_valid(self)` | `int` | magic 检查 |
+| `my_scene_get/put(self)` | `void` | 强引用；camera_view 内部使用 |
+| `my_scene_dispatcher(self)` | `my_dispatcher*` | 世界自己的 focus/hover/pressed |
+| `my_scene_dispatch(self, ev)` | `int` | 派发一个已经是世界坐标的事件 |
+
+**my_camera**
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `my_camera_new(name)` | `my_camera*` | 正交机位，默认 `view_height=9.6` |
+| `my_camera_destroy(self)` | `void` | 放掉 target 强引用并销毁 |
+| `my_camera_set_position(self, x, y)` | `void` | 可见区域中心（米） |
+| `my_camera_set_rotation(self, degrees)` | `void` | 相机滚转，逆时针为正 |
+| `my_camera_set_view_height(self, m)` | `void` | 可见高度；越小越近 |
+| `my_camera_view_height(self)` | `double` | 当前可见高度 |
+| `my_camera_zoom_by(self, factor)` | `void` | `view_height /= factor` |
+| `my_camera_set_clear_color(...)` | `void` | 相机矩形清屏色 |
+| `my_camera_follow(self, target, speed)` | `void` | 强引用目标；`speed=0` 立即吸附 |
+| `my_camera_clear_follow(self)` | `void` | 停止跟随 |
+| `my_camera_set_deadzone(self, w, h)` | `void` | 中心死区（米） |
+| `my_camera_set_bounds(...)` | `void` | 相机中心边界 |
+| `my_camera_update(self, dt)` | `void` | 跟随/平滑/死区/边界 |
+
+**my_camera_view**
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `my_camera_view_new(ui, cam, scene, x, y, w, h)` | `my_camera_view*` | 自定义像素矩形 |
+| `my_camera_view_new_fullscreen(ui, cam, scene)` | `my_camera_view*` | 默认全屏，随窗口 resize |
+| `my_camera_view_destroy(self)` | `void` | 放掉 camera/scene 强引用 |
+| `my_camera_view_set_rect/anchor/fullscreen` | `void` | 布局 |
+| `my_camera_view_pixel_to_world(self, px, py, &wx, &wy)` | `void` | 像素 → 世界 |
+| `my_camera_view_world_to_pixel(self, wx, wy, &px, &py)` | `void` | 世界 → 像素 |
+| `my_camera_view_visible_rect(...)` | `void` | 可见世界 AABB |
+| `my_camera_view_begin_render/draw_scene/end_render` | `int`/`void` | 相机 pass |
+| `my_camera_view_draw(self, renderer)` | `int` | begin + draw scene + end |
+
+完整示例、分屏、生命周期和常见坑见 [camera.md](camera.md)。
 
 ---
 
@@ -871,7 +1062,7 @@ struct my_event {
     struct my_window* window;   /* 弱引用，只用于查询 */
 
     double px, py;              /* 像素坐标（左上原点） */
-    double wx, wy;              /* 世界坐标（米，左下原点） */
+    double wx, wy;              /* 米；窗口事件=屏幕空间，scene 事件=相机世界 */
 
     int button;                 /* 鼠标键：1 左、2 中、3 右 */
     int pressed;                /* 0/1 */
@@ -895,12 +1086,20 @@ struct my_event {
 事件是值语义：入队、合成 ENTER/LEAVE 时整体拷贝，`text` 是内嵌数组，
 不存在借用指针。回调结束后事件失效，不要保存 `my_event*`。
 
+`wx/wy` 的含义取决于派发器：
+
+- 窗口 UI 派发器：屏幕空间米数，可用 `my_window_pixel_to_world` 换算；
+- `my_camera_view` 转发到 `my_scene` 的事件：相机世界坐标，由 view 换算。
+
+UI 永远先于相机区域命中，所以设置菜单盖住世界时，世界对象不会收到指针事件。
+详见 [camera.md](camera.md)。
+
 ### 9.3 事件类型
 
 | 类型 | 触发 | 有效字段 | 默认目标 |
 |---|---|---|---|
 | `MY_EV_QUIT` | 点窗口 X / `SDL_QUIT` | — | 窗口 |
-| `MY_EV_RESIZE` | 窗口像素尺寸变化 | `px/py` = 新像素尺寸；`wx/wy` = 新视口米数 | 窗口 |
+| `MY_EV_RESIZE` | 窗口像素尺寸变化 | `px/py` = 新像素尺寸；`wx/wy` = 新屏幕空间米数 | 窗口 |
 | `MY_EV_FOCUS_IN` | 窗口获得系统焦点；或焦点对象变化（合成） | — | 窗口 / 新焦点对象 |
 | `MY_EV_FOCUS_OUT` | 窗口失去系统焦点；或焦点对象变化（合成） | — | 窗口 / 旧焦点对象 |
 | `MY_EV_KEY_DOWN` | 按键按下（含 repeat） | `key`、`scancode`、`repeat`、`mods` | 焦点对象，否则窗口 |
@@ -1059,7 +1258,10 @@ static int log_event(my_notifier* self, my_event* ev)
 | `my_dispatcher_focus(self)` | `my_game_obj*` | 当前键盘焦点（借用） |
 | `my_dispatcher_hover(self)` | `my_game_obj*` | 当前悬停对象（借用） |
 | `my_dispatcher_pressed(self)` | `my_game_obj*` | 当前指针捕获对象（借用） |
+| `my_dispatcher_set_root(self, root)` | `void` | 改事件树根（窗口 UI 或 scene）；清空焦点/拾取缓存 |
 | `my_dispatcher_set_focus(self, obj)` | `void` | 主动设焦点，会合成 FOCUS_OUT/IN |
+| `my_dispatcher_clear_hover(self)` | `void` | 清 hover 并给旧对象合成 LEAVE |
+| `my_dispatcher_clear_pointer(self)` | `void` | 清 hover + pressed；窗口失焦时用 |
 | `my_dispatcher_pick(self, wx, wy)` | `my_game_obj*` | 做一次命中测试，返回最上层对象；使用缓存 |
 | `my_dispatcher_pick_rebuilds(self)` | `unsigned int` | 拾取缓存的重建次数（调试/性能） |
 | `my_dispatcher_dropped(self)` | `unsigned int` | 因队列满而丢弃的事件数 |
@@ -1118,7 +1320,7 @@ static int log_event(my_notifier* self, my_event* ev)
 - 焦点变化（鼠标按下、`set_focus`）会合成 `FOCUS_OUT/IN`；
 - 合成事件拷贝来源事件的坐标、`time_ms`、`window`，但 `flags` 和 `target` 重置；
 - 键盘/文本/退出/焦点事件的 `px/py/wx/wy` 为 0；
-- `MY_EV_RESIZE` 的 `px/py` 是新像素尺寸，`wx/wy` 是新视口米数；
+- `MY_EV_RESIZE` 的 `px/py` 是新像素尺寸，`wx/wy` 是新屏幕空间米数；
 - `MOUSE_UP` 的 `ev->target` 是当前冒泡节点，不一定是按下时的对象；按下对象
   用 `my_dispatcher_pressed()` 在抬起前查询，或者用 `MY_EVF_CLICKED`。
 
@@ -1625,7 +1827,10 @@ while (!my_window_should_close(win)) {
 - `my_ui` 的生命周期跟着窗口：窗口销毁会销毁整棵 UI 子树；
 - Demo 的设置菜单用**第二个 `my_ui` 根**（`z=2000`）+ 全屏 `pickable=1`
   背景做模态：主 UI 被挡住，`ESC`/背景点击/`Close` 关闭。可以参考
-  `src/main.c` 里的 `demo_settings_*`。
+  `src/main.c` 里的 `demo_settings_*`；
+- `my_camera_view` 也是 UI 控件（默认 `z=-1000`、`alpha=0`、`pickable=1`）：
+  它不画自己，只负责接住指针并把事件转发给 scene。世界对象不在 UI 树里，
+  UI 永远画在相机区域之后。
 
 ---
 
@@ -1641,16 +1846,23 @@ if (input_node != NULL) {
 }
 my_input_free(input);
 
-/* 2. 渲染器先于窗口销毁（它持有 window 指针） */
+/* 2. 相机/场景：先销毁 camera_view（放掉它强引用的 camera/scene），
+ *    再销毁 scene 和 camera。scene 的销毁会递归销毁世界对象。 */
+my_camera_clear_follow(cam);
+my_camera_view_destroy(view);
+my_scene_destroy(world);
+my_camera_destroy(cam);
+
+/* 3. 渲染器先于窗口销毁（它持有 window 指针） */
 my_renderer_free(renderer);
 
-/* 3. 自己持有的纹理/文本/字体在窗口还活着时释放
+/* 4. 自己持有的纹理/文本/字体在窗口还活着时释放
  *    （删除 GL 纹理需要上下文；TTF 字体本身不依赖 GL，但文本会） */
 my_texture_put(extra_texture);
 my_object_destroy(&extra_text->base.base);
 my_font_put(extra_font);
 
-/* 4. 销毁窗口：递归销毁整棵场景树，再删 GL 上下文 / SDL 窗口 */
+/* 5. 销毁窗口：递归销毁整棵 UI 场景树，再删 GL 上下文 / SDL 窗口 */
 my_window_destroy(window);
 ```
 
@@ -1664,6 +1876,12 @@ my_window_destroy(window);
   GL，但应在使用它的 `my_text` 之后释放；
 - 场景树里的纹理/文本在 `my_window_destroy` 递归销毁子节点时释放，此时
   上下文仍然有效（窗口自身的 GL 资源最后才删），所以不需要手动清场景。
+- `my_camera_view` 强引用 camera/scene；先销毁 view 会放掉最后两份引用，
+  再销毁 scene/camera 最直观。反过来先 `my_scene_destroy` 也安全（view 的
+  引用会让 scene 活到 view 销毁），但世界子对象会被提前清空。
+- `my_scene` 内嵌派发器，派发器里存了 `window` 弱指针；scene 应在窗口销毁前
+  销毁。若 view 还持有 scene，scene 的最终释放会延后到 view 销毁，而 view 是
+  窗口子节点，所以窗口销毁过程中仍然安全。
 
 ### 14.2 对象销毁
 
@@ -1706,12 +1924,14 @@ my_object_put(&obj->base);                             /* count = 0，释放 */
 
 ## 15. 完整示例
 
-下面是一个可运行的最小游戏场景：WASD/左摇杆移动、按钮改色、滑块缩放、
-R/Y 重置、ESC 退出。它和 `src/main.c` 的 demo 结构一致，但去掉了网格、
-纹理、HUD 和自动测试（HUD 见第 12 节）。
+下面是一个可运行的**旧式窗口内场景**示例：WASD/左摇杆移动、按钮改色、
+滑块缩放、R/Y 重置、ESC 退出。它把世界对象直接挂在窗口下，仍然兼容，
+但没有相机/多机位；`src/main.c` 现在已改为 `my_scene + my_camera +
+my_camera_view` 结构。新项目请先看 [camera.md](camera.md)，那里的结构和
+`src/main.c` 一致。
 
 ```c
-#include "my_engine.h"
+#include "microYoukai.h"
 
 #include <stdio.h>
 
@@ -1908,12 +2128,14 @@ done:
 按顺序检查：
 
 1. `my_renderer_begin` 是否返回 `MY_OK`，`end` 是否调用；
-2. 对象是否 `add_child` 到窗口（或窗口的子树）；
-3. `visible` 是否为 1，`width/height` 是否大于 0，`render.a` 是否大于 0；
-4. 位置是否在视口内（默认 `0..12.8` × `0..7.5` 左右）；
-5. 用的是 `draw_children(window)` 还是 `draw_tree(window)`；
-6. 纹理是否加载成功、是否在 GL 上下文有效时创建；
-7. z 是否被其他对象盖住（z 小的先画）。
+2. **新结构**：对象是否 `add_child` 到 `my_scene`，是否有 `my_camera_view`
+   引用了正确的 camera/scene，是否在 `begin` 之后调用了相机 pass；
+3. **旧结构**：对象是否 `add_child` 到窗口；
+4. `visible` 是否为 1，`width/height` 是否大于 0，`render.a` 是否大于 0；
+5. 相机中心/`view_height` 是否覆盖对象；旧结构看屏幕空间视口；
+6. 用的是 `draw_children` 还是 `draw_tree`，UI 是否在相机之后画；
+7. 纹理是否加载成功、是否在 GL 上下文有效时创建；
+8. z 是否被其他对象盖住（z 小的先画）。
 
 ### 16.4 对象加进树后就崩 / 双重释放
 
@@ -1973,9 +2195,14 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 
 ### 16.10 窗口大小变了，对象位置不对
 
-这是预期行为：视口宽度固定 12.8m，窗口变高/变宽只会改变可见高度和 `ppm`，
-对象尺寸和位置（米）不变。如果希望对象跟随窗口边缘，监听 `MY_EV_RESIZE`
-或每帧读 `win->view_width` / `my_window_view_height` 重新布局。
+分两种情况：
+
+- **UI**：屏幕空间宽度固定 12.8m，窗口变高/变宽只会改变可见高度和 `ppm`，
+  像素布局本身不变；贴边控件用 `ax/ay` 锚点。
+- **相机世界**：`my_camera.view_height` 固定，窗口/显示区域变宽时横向看到
+  更多世界，物体在屏幕上的位置会变。这是预期行为。需要世界布局跟随
+  显示区域时，用 `my_camera_view_visible_rect()` 或相机中心/高度重新布局，
+  不要用 `my_window_view_height()` 直接当世界边界。
 
 ### 16.11 手柄没反应
 
@@ -2021,6 +2248,17 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 - 文字被面板/按钮覆盖时检查 z；标签默认 `z=2`，面板 `z=0`；
 - 文字太长会超出按钮/面板，没有自动裁剪或换行。
 
+### 16.15 世界对象看不见 / 相机点不中
+
+- 世界对象必须挂在 `my_scene` 下，不是 `my_window` 下；
+- 必须有 `my_camera_view`，且它引用正确的 camera 和 scene；
+- 绘制要 `my_renderer_begin` → `my_camera_view_begin_render` →
+  `my_renderer_draw_children(scene)` → `my_camera_view_end_render` →
+  `my_renderer_draw_ui`；
+- 相机中心/可见高度是否覆盖对象；`view_height` 越小看得越近；
+- 点不中时检查 `pickable`、UI 是否盖住、是否用错了坐标（scene 只认世界坐标）；
+- 详见 [camera.md](camera.md)。
+
 ---
 
 ## 17. 内部 API 与当前边界
@@ -2031,7 +2269,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 
 | 接口 | 说明 |
 |---|---|
-| `my_dispatcher_init` / `my_dispatcher_free` | `my_window` 内嵌派发器的初始化/销毁；单派发器全局状态 |
+| `my_dispatcher_init` / `my_dispatcher_free` | `my_window` / `my_scene` 内嵌派发器的初始化/销毁；引擎维护所有活派发器的链表 |
 | `my_dispatcher_push` / `my_dispatcher_flush` | 正常由 `my_window_pump` 调用；手动入队属于高级用法 |
 | `my_dispatcher_dispatch_now` | 跳过队列立即派发；不要在事件回调里递归使用 |
 | `my_event_target_gone` | 对象销毁时由 `my_object_free` 调用，清派发器弱引用 |
@@ -2075,7 +2313,9 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_object.h` | `my_object_new` `my_object_init` `my_object_get` `my_object_put` `my_object_destroy` `my_object_free` `my_object_valid` `my_object_add_child` `my_object_del_child` `my_object_activate` `my_object_first_child` `my_object_next_sibling` `my_object_child_count` `my_object_set_name` `my_object_name` `my_object_parent` `my_object_set_private` `my_object_private` `my_object_flush` `my_object_render` |
 | `my_game_obj.h` | `my_game_obj_new` `my_game_obj_init` `my_game_obj_valid` `my_game_obj_ops` `my_game_obj_set_position` `my_game_obj_set_z` `my_game_obj_set_rotation` `my_game_obj_set_scale` `my_game_obj_set_size` `my_game_obj_set_anchor` `my_game_obj_set_texture` `my_game_obj_texture` `my_game_obj_set_color` `my_game_obj_set_uv` `my_game_obj_set_flip` `my_game_obj_set_alpha` `my_game_obj_set_visible` `my_game_obj_set_pickable` `my_game_obj_pickable` `my_game_obj_mark_dirty` `my_game_obj_world_matrix` `my_game_obj_world_x` `my_game_obj_world_y` `my_game_obj_world_z` `my_game_obj_world_rotation` `my_game_obj_world_scale` `my_game_obj_world_to_local` `my_game_obj_contains` `my_game_obj_parent` `my_game_obj_first_child` `my_game_obj_next_sibling` `my_game_obj_add_child` |
 | `my_window.h` | `my_window_new` `my_window_destroy` `my_window_valid` `my_window_pump` `my_window_dispatcher` `my_window_should_close` `my_window_request_close` `my_window_make_current` `my_window_present` `my_window_set_fullscreen` `my_window_set_view_width` `my_window_ppm` `my_window_view_height` `my_window_pixel_to_world` `my_window_world_to_pixel` `my_window_sdl` |
-| `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |
+| `my_scene.h` | `my_scene_new` `my_scene_destroy` `my_scene_valid` `my_scene_get` `my_scene_put` `my_scene_dispatcher` `my_scene_dispatch` |
+| `my_camera.h` | `my_camera_new` `my_camera_destroy` `my_camera_valid` `my_camera_get` `my_camera_put` `my_camera_set_position` `my_camera_set_rotation` `my_camera_set_view_height` `my_camera_view_height` `my_camera_zoom_by` `my_camera_set_clear_color` `my_camera_view_matrix` `my_camera_world_to_view` `my_camera_view_to_world` `my_camera_world_x` `my_camera_world_y` `my_camera_world_rotation` `my_camera_follow` `my_camera_clear_follow` `my_camera_set_follow_offset` `my_camera_set_deadzone` `my_camera_set_bounds` `my_camera_clear_bounds` `my_camera_update` |
+| `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_begin_camera` `my_renderer_end_camera` `my_renderer_draw_scene` `my_renderer_draw_camera` `my_renderer_draw_ui` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |
 | `my_texture.h` | `my_texture_load` `my_texture_from_surface` `my_texture_get` `my_texture_put` `my_texture_valid` `my_texture_id` `my_texture_width` `my_texture_height` |
 | `my_font.h` | `my_font_load` `my_font_get` `my_font_put` `my_font_valid` `my_font_point_size` `my_font_height` `my_font_ttf` |
 | `my_text.h` | `my_text_new` `my_text_valid` `my_text_set_text` `my_text_set_font` `my_text_set_ppm` `my_text_place_screen` `my_text_string` `my_text_font` `my_text_pixel_width` `my_text_pixel_height` |
@@ -2083,7 +2323,8 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_ui_label.h` | `my_ui_label_new` `my_ui_label_valid` `my_ui_label_set_text` `my_ui_label_set_font` `my_ui_label_set_color` `my_ui_label_string` |
 | `my_ui_button.h` | `my_ui_button_new` `my_ui_button_valid` `my_ui_button_set_color` `my_ui_button_set_text` `my_ui_button_clicks` `my_ui_button_hovered` `my_ui_button_pressed` |
 | `my_ui_slider.h` | `my_ui_slider_new` `my_ui_slider_valid` `my_ui_slider_set_value` `my_ui_slider_value` `my_ui_slider_dragging` `my_ui_slider_set_colors` |
-| `my_event.h` | `my_object_listen` `my_object_listen_capture` `my_object_unlisten` `my_dispatcher_notifier_add` `my_dispatcher_notifier_del` `my_dispatcher_init` `my_dispatcher_free` `my_dispatcher_push` `my_dispatcher_flush` `my_dispatcher_dispatch_now` `my_dispatcher_focus` `my_dispatcher_hover` `my_dispatcher_pressed` `my_dispatcher_set_focus` `my_dispatcher_pick` `my_dispatcher_pick_rebuilds` `my_dispatcher_dropped` `my_event_target_gone` |
+| `my_camera_view.h` | `my_camera_view_new` `my_camera_view_new_fullscreen` `my_camera_view_destroy` `my_camera_view_valid` `my_camera_view_camera` `my_camera_view_scene` `my_camera_view_set_camera` `my_camera_view_set_scene` `my_camera_view_set_rect` `my_camera_view_set_anchor` `my_camera_view_set_fullscreen` `my_camera_view_refresh` `my_camera_view_pixel_rect` `my_camera_view_pixel_to_world` `my_camera_view_world_to_pixel` `my_camera_view_visible_rect` `my_camera_view_begin_render` `my_camera_view_draw_scene` `my_camera_view_end_render` `my_camera_view_draw` |
+| `my_event.h` | `my_object_listen` `my_object_listen_capture` `my_object_unlisten` `my_dispatcher_notifier_add` `my_dispatcher_notifier_del` `my_dispatcher_init` `my_dispatcher_free` `my_dispatcher_set_root` `my_dispatcher_push` `my_dispatcher_flush` `my_dispatcher_dispatch_now` `my_dispatcher_focus` `my_dispatcher_hover` `my_dispatcher_pressed` `my_dispatcher_set_focus` `my_dispatcher_clear_hover` `my_dispatcher_clear_pointer` `my_dispatcher_pick` `my_dispatcher_pick_rebuilds` `my_dispatcher_dropped` `my_event_target_gone` |
 | `my_input.h` | `my_input_new` `my_input_free` `my_input_bind_key` `my_input_bind_key_pair` `my_input_bind_mouse` `my_input_bind_gamepad_button` `my_input_bind_gamepad_axis` `my_input_set_deadzone` `my_input_deadzone` `my_input_attach` `my_input_detach` `my_input_begin_frame` `my_input_down` `my_input_pressed` `my_input_released` `my_input_axis` `my_input_action_count` `my_input_action_name` |
 | `my_button.h` | `my_button_new` `my_button_valid` `my_button_set_color` `my_button_clicks` `my_button_hovered` `my_button_pressed` |
 | `my_slider.h` | `my_slider_new` `my_slider_valid` `my_slider_set_value` `my_slider_value` `my_slider_dragging` |

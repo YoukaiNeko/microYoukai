@@ -8,7 +8,7 @@
 #define MICRO_YOUKAI_MY_UI_LABEL_H
 
 #include "my_ui.h"
-#include "my_text.h"
+#include "../core/my_text.h"
 
 typedef struct my_ui_label my_ui_label;
 

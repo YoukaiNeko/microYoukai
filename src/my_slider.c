@@ -1,9 +1,9 @@
 /* ===========================================================================
  * src/my_slider.c
  * =========================================================================== */
-#include "my_slider.h"
+#include "game/my_slider.h"
 
-#include "my_event.h"
+#include "core/my_event.h"
 
 #include <stdlib.h>
 

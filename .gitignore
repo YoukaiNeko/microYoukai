@@ -3,8 +3,6 @@
 /test/
 /obj/
 /bin/
-/include/gettext/
-/include/SDL2/
 /.idea/
 /win32sdk/
 

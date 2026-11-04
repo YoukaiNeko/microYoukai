@@ -1,9 +1,9 @@
 /* ===========================================================================
  * src/my_ui_label.c —— 像素文字标签
  * =========================================================================== */
-#include "my_ui_label.h"
+#include "game/my_ui_label.h"
 
-#include "my_window.h"
+#include "core/my_window.h"
 
 #include <stdlib.h>
 

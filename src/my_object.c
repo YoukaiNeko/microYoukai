@@ -4,9 +4,9 @@
  * 只实现"约定本身"：生命周期、引用计数、场景树链接、回调分发。
  * 不含任何渲染 / 平台 / 业务逻辑 —— 那些属于派生类型各自的 ops 实现。
  * =========================================================================== */
-#include "my_object.h"
+#include "core/my_object.h"
 
-#include "my_event.h"
+#include "core/my_event.h"
 
 #include <stdio.h>
 #include <stdlib.h>

@@ -9,7 +9,7 @@
 #define MICRO_YOUKAI_MY_UI_BUTTON_H
 
 #include "my_ui.h"
-#include "my_text.h"
+#include "../core/my_text.h"
 
 typedef struct my_ui_button my_ui_button;
 

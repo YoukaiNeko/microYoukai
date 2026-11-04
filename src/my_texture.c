@@ -4,7 +4,7 @@
  * 只用 OpenGL 1.1 的纹理接口（glGenTextures/glTexImage2D/...），
  * 所以本文件不依赖任何 GL 2.0 函数指针表。
  * =========================================================================== */
-#include "my_texture.h"
+#include "core/my_texture.h"
 
 #include <SDL2/SDL_image.h>
 #include <SDL2/SDL_opengl.h>

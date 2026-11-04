@@ -18,7 +18,7 @@
 #ifndef MICRO_YOUKAI_MY_UI_H
 #define MICRO_YOUKAI_MY_UI_H
 
-#include "my_game_obj.h"
+#include "../core/my_game_obj.h"
 
 #define MY_UI_MAGIC         0x4D595549u   /* 'MYUI' */
 #define MY_UI_WIDGET_MAGIC  0x4D595557u   /* 'MYUW' */

@@ -45,13 +45,27 @@
 			<Add directory="C:/SDKS/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/lib" />
 		</Linker>
 		<Unit filename="Makefile" />
-		<Unit filename="Makefile.win" />
 		<Unit filename="configure" />
-		<Unit filename="include/my_object.h" />
+		<Unit filename="include/microYoukai.h" />
+		<Unit filename="include/core.h" />
+		<Unit filename="include/game.h" />
+		<Unit filename="include/core/my_object.h" />
+		<Unit filename="include/core/my_scene.h" />
+		<Unit filename="include/core/my_camera.h" />
+		<Unit filename="include/game/my_camera_view.h" />
 		<Unit filename="src/main.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_object.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_scene.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_camera.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_camera_view.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Extensions>

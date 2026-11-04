@@ -6,12 +6,15 @@
  *   - 顶点用客户端数组 + glVertexAttribPointer（不要求 VBO/VAO）；
  *   - 每个对象一次 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)。
  * =========================================================================== */
-#include "my_renderer.h"
+#include "core/my_renderer.h"
 
-#include "my_texture.h"
+#include "core/my_camera.h"
+#include "core/my_scene.h"
+#include "core/my_texture.h"
 
 #include <SDL2/SDL_opengl.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,12 +53,15 @@ typedef struct my_draw_item {
     int seq;
 } my_draw_item;
 
+static int draw_subtree(my_renderer* self, my_game_obj* root, int include_self);
+
 struct my_renderer {
     my_window* window;
     my_gl2 gl;
 
     unsigned int program;
     int u_proj;
+    int u_view;
     int u_world;
     int u_tex;
     int u_color;
@@ -79,12 +85,13 @@ struct my_renderer {
 static const char* VS_SOURCE =
     "#version 110\n"
     "uniform mat4 u_proj;\n"
+    "uniform mat4 u_view;\n"
     "uniform mat4 u_world;\n"
     "attribute vec2 a_pos;\n"
     "attribute vec2 a_uv;\n"
     "varying vec2 v_uv;\n"
     "void main() {\n"
-    "    gl_Position = u_proj * (u_world * vec4(a_pos, 0.0, 1.0));\n"
+    "    gl_Position = u_proj * (u_view * (u_world * vec4(a_pos, 0.0, 1.0)));\n"
     "    v_uv = a_uv;\n"
     "}\n";
 
@@ -268,11 +275,12 @@ my_renderer* my_renderer_new(my_window* window) {
     fs = 0;
 
     self->u_proj = self->gl.GetUniformLocation(self->program, "u_proj");
+    self->u_view = self->gl.GetUniformLocation(self->program, "u_view");
     self->u_world = self->gl.GetUniformLocation(self->program, "u_world");
     self->u_tex = self->gl.GetUniformLocation(self->program, "u_tex");
     self->u_color = self->gl.GetUniformLocation(self->program, "u_color");
-    if (self->u_proj < 0 || self->u_world < 0 || self->u_tex < 0 ||
-        self->u_color < 0) {
+    if (self->u_proj < 0 || self->u_view < 0 || self->u_world < 0 ||
+        self->u_tex < 0 || self->u_color < 0) {
         SDL_SetError("my_renderer: shader is missing a uniform");
         goto fail;
     }
@@ -324,33 +332,23 @@ void my_renderer_free(my_renderer* self) {
 }
 
 /* --------------------------------------------------------------------------
- * 帧开始：视口 + 投影 + 状态
+ * 矩阵上传
  * -------------------------------------------------------------------------- */
-int my_renderer_begin(my_renderer* self, int clear) {
-    float vw;
-    float vh;
+static void upload_identity_view(my_renderer* self) {
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+
+    self->gl.UniformMatrix4fv(self->u_view, 1, GL_FALSE, identity);
+}
+
+static void upload_window_projection(my_renderer* self) {
+    float vw = (float)self->window->view_width;
+    float vh = (float)my_window_view_height(self->window);
     float proj[16];
-
-    if (self == NULL || !my_window_valid(self->window)) {
-        return MY_EINVAL;
-    }
-    if (my_window_make_current(self->window) != MY_OK) {
-        return MY_EINVAL;
-    }
-
-    glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-    self->gl.UseProgram(self->program);
-
-    vw = (float)self->window->view_width;
-    vh = (float)my_window_view_height(self->window);
-    if (vw <= 0.0f || vh <= 0.0f) {
-        return MY_EINVAL;
-    }
 
     memset(proj, 0, sizeof(proj));
     proj[0] = 2.0f / vw;
@@ -360,7 +358,64 @@ int my_renderer_begin(my_renderer* self, int clear) {
     proj[13] = -1.0f;
     proj[15] = 1.0f;
     self->gl.UniformMatrix4fv(self->u_proj, 1, GL_FALSE, proj);
+}
+
+/* 相机投影：view 坐标以相机中心为原点，范围是
+ *   [-visible_width/2, +visible_width/2] x [-view_height/2, +view_height/2]
+ * 所以 proj 里没有平移项。 */
+static void upload_camera_projection(my_renderer* self, my_camera* camera,
+                                     int pixel_w, int pixel_h) {
+    float visible_h = (float)my_camera_view_height(camera);
+    float visible_w = visible_h * (float)pixel_w / (float)pixel_h;
+    float proj[16];
+
+    memset(proj, 0, sizeof(proj));
+    proj[0] = 2.0f / visible_w;
+    proj[5] = 2.0f / visible_h;
+    proj[10] = 1.0f;
+    proj[15] = 1.0f;
+    self->gl.UniformMatrix4fv(self->u_proj, 1, GL_FALSE, proj);
+}
+
+static void upload_camera_view(my_renderer* self, my_camera* camera) {
+    my_mat2x3 view;
+    float transform[16];
+
+    my_camera_view_matrix(camera, &view);
+    memset(transform, 0, sizeof(transform));
+    transform[0] = (float)view.a;
+    transform[1] = (float)view.b;
+    transform[4] = (float)view.c;
+    transform[5] = (float)view.d;
+    transform[10] = 1.0f;
+    transform[12] = (float)view.e;
+    transform[13] = (float)view.f;
+    transform[15] = 1.0f;
+    self->gl.UniformMatrix4fv(self->u_view, 1, GL_FALSE, transform);
+}
+
+/* --------------------------------------------------------------------------
+ * 帧开始：视口 + 投影 + 状态
+ * -------------------------------------------------------------------------- */
+int my_renderer_begin(my_renderer* self, int clear) {
+    if (self == NULL || !my_window_valid(self->window)) {
+        return MY_EINVAL;
+    }
+    if (my_window_make_current(self->window) != MY_OK) {
+        return MY_EINVAL;
+    }
+
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    self->gl.UseProgram(self->program);
     self->gl.Uniform1i(self->u_tex, 0);
+    upload_window_projection(self);
+    upload_identity_view(self);
 
     self->objects = 0;
     self->calls = 0;
@@ -376,9 +431,117 @@ void my_renderer_end(my_renderer* self) {
     if (self == NULL) {
         return;
     }
+    glDisable(GL_SCISSOR_TEST);
     self->gl.DisableVertexAttribArray(0);
     self->gl.DisableVertexAttribArray(1);
     self->gl.UseProgram(0);
+}
+
+/* --------------------------------------------------------------------------
+ * 相机 pass
+ * -------------------------------------------------------------------------- */
+int my_renderer_begin_camera(my_renderer* self, my_camera* camera,
+                             double px, double py, double pw, double ph,
+                             int clear) {
+    double x0;
+    double y0;
+    double x1;
+    double y1;
+    int vx;
+    int vy;
+    int vw;
+    int vh;
+
+    if (self == NULL || !my_window_valid(self->window) ||
+        !my_camera_valid(camera) || pw <= 0.0 || ph <= 0.0) {
+        return MY_EINVAL;
+    }
+    if (my_window_make_current(self->window) != MY_OK) {
+        return MY_EINVAL;
+    }
+
+    x0 = px;
+    y0 = py;
+    x1 = px + pw;
+    y1 = py + ph;
+    if (x0 < 0.0) x0 = 0.0;
+    if (y0 < 0.0) y0 = 0.0;
+    if (x1 > (double)self->window->pixel_width) {
+        x1 = (double)self->window->pixel_width;
+    }
+    if (y1 > (double)self->window->pixel_height) {
+        y1 = (double)self->window->pixel_height;
+    }
+    if (x1 <= x0 || y1 <= y0) {
+        return MY_EINVAL;
+    }
+
+    vx = (int)floor(x0);
+    vy = (int)floor(y0);
+    vw = (int)ceil(x1) - vx;
+    vh = (int)ceil(y1) - vy;
+    if (vw <= 0 || vh <= 0) {
+        return MY_EINVAL;
+    }
+
+    glViewport(vx, self->window->pixel_height - (vy + vh), vw, vh);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(vx, self->window->pixel_height - (vy + vh), vw, vh);
+
+    if (clear) {
+        glClearColor((float)camera->clear_r, (float)camera->clear_g,
+                     (float)camera->clear_b, (float)camera->clear_a);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+
+    upload_camera_projection(self, camera, vw, vh);
+    upload_camera_view(self, camera);
+    return MY_OK;
+}
+
+void my_renderer_end_camera(my_renderer* self) {
+    if (self == NULL || !my_window_valid(self->window)) {
+        return;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
+    upload_window_projection(self);
+    upload_identity_view(self);
+}
+
+int my_renderer_draw_scene(my_renderer* self, my_scene* scene) {
+    if (!my_scene_valid(scene)) {
+        return -MY_EINVAL;
+    }
+    return draw_subtree(self, &scene->base, 0);
+}
+
+int my_renderer_draw_camera(my_renderer* self, my_camera* camera,
+                            my_scene* scene, double px, double py,
+                            double pw, double ph) {
+    int count;
+
+    if (my_renderer_begin_camera(self, camera, px, py, pw, ph, 1) != MY_OK) {
+        return -MY_EINVAL;
+    }
+    count = my_renderer_draw_scene(self, scene);
+    my_renderer_end_camera(self);
+    return count;
+}
+
+int my_renderer_draw_ui(my_renderer* self, my_game_obj* ui_root) {
+    if (self == NULL || !my_window_valid(self->window) ||
+        !my_game_obj_valid(ui_root)) {
+        return -MY_EINVAL;
+    }
+    if (my_window_make_current(self->window) != MY_OK) {
+        return -MY_EINVAL;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
+    upload_window_projection(self);
+    upload_identity_view(self);
+    return draw_subtree(self, ui_root, 0);
 }
 
 /* --------------------------------------------------------------------------

@@ -4,10 +4,10 @@
  * 只做数学：局部→世界变换、尺寸、渲染属性、脏标记传播。
  * 不含任何 SDL / OpenGL 依赖，渲染器将来直接吃 my_mat2x3。
  * =========================================================================== */
-#include "my_game_obj.h"
+#include "core/my_game_obj.h"
 
-#include "my_event.h"
-#include "my_texture.h"
+#include "core/my_event.h"
+#include "core/my_texture.h"
 
 #include <math.h>
 #include <stdlib.h>

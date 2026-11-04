@@ -6,13 +6,15 @@
  * 合成事件：ENTER/LEAVE / FOCUS_IN/OUT
  * 通知链：场景派发之前调用（输入映射、调试日志）
  * =========================================================================== */
-#include "my_event.h"
+#include "core/my_event.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-/* 单窗口：对象销毁时用它清理悬垂的 focus/hover/pressed */
-static my_dispatcher* g_active = NULL;
+/* 所有活着的派发器（窗口 UI 一个、每个 scene 一个）。
+ * 对象销毁时要清理每个派发器里可能悬垂的 focus/hover/pressed。 */
+static my_list_head g_dispatchers;
+static int g_dispatchers_ready = 0;
 
 /* 场景版本：任何可能影响拾取结果的变化都 +1，派发器据此重建缓存 */
 static unsigned int g_pick_generation = 1;
@@ -35,12 +37,18 @@ static void list_remove(my_list_head* node) {
 }
 
 static my_game_obj* window_root(const my_dispatcher* self) {
+    if (self->root != NULL) {
+        return self->root;
+    }
     return (my_game_obj*)self->window;
 }
 
 static int event_mask_ok(int type) {
     return type > MY_EV_NONE && type < MY_EV_COUNT;
 }
+
+static int dispatch_chain(my_dispatcher* self, my_game_obj* target,
+                          my_event* ev);
 
 /* --------------------------------------------------------------------------
  * 监听器
@@ -159,8 +167,15 @@ static int notify_all(my_dispatcher* self, my_event* ev) {
 void my_dispatcher_init(my_dispatcher* self, struct my_window* window) {
     memset(self, 0, sizeof(*self));
     self->window = window;
+    self->root = (my_game_obj*)window;
     my_list_init(&self->notifiers);
-    g_active = self;
+
+    if (!g_dispatchers_ready) {
+        my_list_init(&g_dispatchers);
+        g_dispatchers_ready = 1;
+    }
+    my_list_init(&self->active_link);
+    list_insert_before(&self->active_link, &g_dispatchers);
 }
 
 void my_dispatcher_free(my_dispatcher* self) {
@@ -171,27 +186,76 @@ void my_dispatcher_free(my_dispatcher* self) {
         my_notifier* cur = MY_CONTAINER_OF(self->notifiers.next, my_notifier, node);
         my_dispatcher_notifier_del(cur);
     }
+    if (self->active_link.next != NULL && self->active_link.prev != NULL) {
+        list_remove(&self->active_link);
+    }
     free(self->picks);
     self->picks = NULL;
     self->pick_count = 0;
     self->pick_capacity = 0;
-    if (g_active == self) {
-        g_active = NULL;
+    self->root = NULL;
+    self->window = NULL;
+}
+
+void my_dispatcher_set_root(my_dispatcher* self, my_game_obj* root) {
+    if (self == NULL) {
+        return;
     }
+    self->root = root;
+    self->focus = NULL;
+    self->hover = NULL;
+    self->pressed = NULL;
+    self->pick_ready = 0;
+    my_event_pick_invalidate();
+}
+
+void my_dispatcher_clear_hover(my_dispatcher* self) {
+    my_event ev;
+    my_game_obj* old;
+
+    if (self == NULL) {
+        return;
+    }
+    old = self->hover;
+    self->hover = NULL;
+    if (old == NULL) {
+        return;
+    }
+
+    memset(&ev, 0, sizeof(ev));
+    ev.window = self->window;
+    ev.target = old;
+    ev.type = MY_EV_MOUSE_LEAVE;
+    dispatch_chain(self, old, &ev);
+}
+
+void my_dispatcher_clear_pointer(my_dispatcher* self) {
+    if (self == NULL) {
+        return;
+    }
+    self->pressed = NULL;
+    my_dispatcher_clear_hover(self);
 }
 
 void my_event_target_gone(my_object* obj) {
-    if (g_active == NULL) {
+    my_list_head* node;
+
+    if (!g_dispatchers_ready) {
         return;
     }
-    if ((my_object*)g_active->focus == obj) {
-        g_active->focus = NULL;
-    }
-    if ((my_object*)g_active->hover == obj) {
-        g_active->hover = NULL;
-    }
-    if ((my_object*)g_active->pressed == obj) {
-        g_active->pressed = NULL;
+    for (node = g_dispatchers.next; node != &g_dispatchers; node = node->next) {
+        my_dispatcher* dispatcher = MY_CONTAINER_OF(node, my_dispatcher,
+                                                   active_link);
+
+        if ((my_object*)dispatcher->focus == obj) {
+            dispatcher->focus = NULL;
+        }
+        if ((my_object*)dispatcher->hover == obj) {
+            dispatcher->hover = NULL;
+        }
+        if ((my_object*)dispatcher->pressed == obj) {
+            dispatcher->pressed = NULL;
+        }
     }
 }
 
@@ -259,8 +323,9 @@ static int pick_collect(my_dispatcher* self, my_game_obj* obj) {
     if (obj == NULL || !my_game_obj_valid(obj) || obj->visible == 0) {
         return 1;
     }
-    if (obj->pickable != 0 && obj->width > 0.0 && obj->height > 0.0 &&
-        obj->render.a > 0.0) {
+    /* 透明但 pickable 的对象也参与命中：相机显示区域就是 alpha=0 的
+     * 屏幕矩形，它必须能接住指针，再由事件处理转发给虚拟世界。 */
+    if (obj->pickable != 0 && obj->width > 0.0 && obj->height > 0.0) {
         if (!pick_push(self, obj)) {
             return 0;
         }

@@ -1,9 +1,9 @@
 /* ===========================================================================
  * src/my_ui_slider.c —— 像素坐标滑块
  * =========================================================================== */
-#include "my_ui_slider.h"
+#include "game/my_ui_slider.h"
 
-#include "my_window.h"
+#include "core/my_window.h"
 
 #include <stdlib.h>
 

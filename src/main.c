@@ -20,17 +20,7 @@
  *
  * 注意：Release 版用 -mwindows 链接，没有控制台；要看输出请用 Debug 版。
  * =========================================================================== */
-#include "my_window.h"
-#include "my_renderer.h"
-#include "my_texture.h"
-#include "my_button.h"
-#include "my_slider.h"
-#include "my_input.h"
-#include "my_text.h"
-#include "my_ui.h"
-#include "my_ui_label.h"
-#include "my_ui_button.h"
-#include "my_ui_slider.h"
+#include "microYoukai.h"
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
@@ -41,6 +31,7 @@
 #include <iconv.h>
 #include <libintl.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +39,10 @@
 #define WIN_PIXEL_W 800
 #define WIN_PIXEL_H 600
 #define DEFAULT_FRAMES 0        /* 0 = 一直运行，直到 ESC / 关窗口 */
+
+/* 虚拟世界的尺寸；相机默认可见高度 9.6m，800x600 下正好 12.8 x 9.6 */
+#define DEMO_WORLD_W 12.8
+#define DEMO_WORLD_H 9.6
 
 /* ==========================================================================
  * 一、库加载自检（--selftest）
@@ -340,6 +335,12 @@ struct demo_scene {
     my_input* input;
     my_notifier* input_node;
 
+    /* 虚拟世界与窗口分离：world 不在 window 场景树里 */
+    my_scene* world;
+    my_camera* camera;
+    my_camera_view* camera_view;
+    int camera_following;
+
     my_game_obj* player;
     my_button* buttons[3];
     my_slider* slider;
@@ -411,40 +412,56 @@ static my_texture* make_demo_texture(void) {
     return texture;
 }
 
-/* 米制网格 + 坐标轴 */
-static void draw_grid(my_renderer* renderer, my_window* self) {
-    double vw = self->view_width;
-    double vh = my_window_view_height(self);
-    double lines[256];
+/* 米制网格 + 坐标轴：只画当前相机可见的范围，避免缩放后线条爆炸 */
+static void draw_grid(my_renderer* renderer, my_camera_view* view) {
+    double x0;
+    double y0;
+    double x1;
+    double y1;
+    double step = 1.0;
+    double lines[1024];
     double axes[4];
     int count = 0;
     int max_count = (int)(sizeof(lines) / sizeof(lines[0]));
     double x;
     double y;
 
-    for (x = 0.0; x <= vw && count + 4 <= max_count; x += 1.0) {
-        lines[count++] = x;
-        lines[count++] = 0.0;
-        lines[count++] = x;
-        lines[count++] = vh;
+    my_camera_view_visible_rect(view, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0) {
+        return;
     }
-    for (y = 0.0; y <= vh && count + 4 <= max_count; y += 1.0) {
-        lines[count++] = 0.0;
+    while ((x1 - x0) / step > 48.0 || (y1 - y0) / step > 48.0) {
+        step *= 2.0;
+    }
+
+    for (x = floor(x0 / step) * step; x <= x1 && count + 4 <= max_count;
+         x += step) {
+        lines[count++] = x;
+        lines[count++] = y0;
+        lines[count++] = x;
+        lines[count++] = y1;
+    }
+    for (y = floor(y0 / step) * step; y <= y1 && count + 4 <= max_count;
+         y += step) {
+        lines[count++] = x0;
         lines[count++] = y;
-        lines[count++] = vw;
+        lines[count++] = x1;
         lines[count++] = y;
     }
     /* count 是 double 的个数，顶点数 = count / 2 */
     my_renderer_draw_lines(renderer, lines, count / 2, 0.18, 0.20, 0.24, 1.0);
 
-    /* 坐标轴略微内缩，避免正好压在视口边界上被裁掉 */
-    axes[0] = 0.015; axes[1] = 0.015;
-    axes[2] = vw;    axes[3] = 0.015;
-    my_renderer_draw_lines(renderer, axes, 2, 0.80, 0.25, 0.25, 1.0);
-
-    axes[0] = 0.015; axes[1] = 0.015;
-    axes[2] = 0.015; axes[3] = vh;
-    my_renderer_draw_lines(renderer, axes, 2, 0.25, 0.75, 0.35, 1.0);
+    /* 世界坐标轴（0,0）；只在可见范围里画，避免把相机外的线送进 GPU */
+    if (y0 <= 0.0 && y1 >= 0.0) {
+        axes[0] = x0; axes[1] = 0.0;
+        axes[2] = x1; axes[3] = 0.0;
+        my_renderer_draw_lines(renderer, axes, 2, 0.80, 0.25, 0.25, 1.0);
+    }
+    if (x0 <= 0.0 && x1 >= 0.0) {
+        axes[0] = 0.0; axes[1] = y0;
+        axes[2] = 0.0; axes[3] = y1;
+        my_renderer_draw_lines(renderer, axes, 2, 0.25, 0.75, 0.35, 1.0);
+    }
 }
 
 /* 把当前后缓冲存成 PNG（GL 原点在左下，需要按行翻转） */
@@ -524,6 +541,18 @@ static int button_events(my_object* self, my_event* ev, void* userdata) {
     return MY_EV_CONSUMED;
 }
 
+static int demo_camera_wheel(my_object* self, my_event* ev, void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+
+    (void)self;
+    if (ev->type != MY_EV_WHEEL || scene == NULL || scene->settings_open ||
+        ev->wheel_y == 0.0) {
+        return MY_EV_CONTINUE;
+    }
+    my_camera_zoom_by(scene->camera, pow(1.15, ev->wheel_y));
+    return MY_EV_CONSUMED;
+}
+
 static void demo_free(demo_scene* scene) {
     if (scene == NULL) {
         return;
@@ -532,6 +561,23 @@ static void demo_free(demo_scene* scene) {
         my_input_detach(scene->input_node);
         scene->input_node = NULL;
     }
+
+    /* camera_view 强引用 camera/scene：先放掉 demo 自己那一份，
+     * 最后销毁 view，让它把最后两个引用放掉。 */
+    my_camera_clear_follow(scene->camera);
+    if (scene->world != NULL) {
+        my_scene_destroy(scene->world);
+        scene->world = NULL;
+    }
+    if (scene->camera != NULL) {
+        my_camera_destroy(scene->camera);
+        scene->camera = NULL;
+    }
+    if (scene->camera_view != NULL) {
+        my_camera_view_destroy(scene->camera_view);
+        scene->camera_view = NULL;
+    }
+
     my_input_free(scene->input);
     my_renderer_free(scene->renderer);
     free(scene);
@@ -582,6 +628,34 @@ static void demo_reset(demo_scene* scene) {
     printf("[demo] reset\n");
 }
 
+static void demo_camera_reset(demo_scene* scene) {
+    if (scene == NULL || scene->camera == NULL) {
+        return;
+    }
+    my_camera_clear_follow(scene->camera);
+    my_camera_set_position(scene->camera, DEMO_WORLD_W * 0.5,
+                           DEMO_WORLD_H * 0.5);
+    my_camera_set_rotation(scene->camera, 0.0);
+    my_camera_set_view_height(scene->camera, DEMO_WORLD_H);
+    scene->camera_following = 0;
+    printf("[demo] camera reset\n");
+}
+
+static void demo_camera_toggle_follow(demo_scene* scene) {
+    if (scene == NULL || scene->camera == NULL || scene->player == NULL) {
+        return;
+    }
+    if (scene->camera_following) {
+        my_camera_clear_follow(scene->camera);
+        scene->camera_following = 0;
+        printf("[demo] camera follow off\n");
+    } else {
+        my_camera_follow(scene->camera, scene->player, 5.0);
+        scene->camera_following = 1;
+        printf("[demo] camera follow on\n");
+    }
+}
+
 static int ui_reset_clicked(my_object* self, my_event* ev, void* userdata) {
     demo_scene* scene = (demo_scene*)userdata;
 
@@ -591,6 +665,42 @@ static int ui_reset_clicked(my_object* self, my_event* ev, void* userdata) {
         return MY_EV_CONSUMED;
     }
     return MY_EV_CONTINUE;
+}
+
+/* 世界布局是世界自己的坐标，和窗口像素/相机可见高度无关：
+ * 按钮固定在 y=8，玩家限制在 12.8 x 9.6 的世界里。
+ * 相机负责“看哪里”，窗口 resize 不再导致世界物体重新排版。 */
+static void demo_layout_world(demo_scene* scene) {
+    double vw = DEMO_WORLD_W;
+    double vh = DEMO_WORLD_H;
+    double half;
+    double px;
+    double py;
+    int i;
+
+    if (scene == NULL) {
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        if (scene->buttons[i] != NULL) {
+            my_game_obj_set_position(&scene->buttons[i]->base,
+                                     2.5 + 2.0 * (double)i, vh - 1.6);
+        }
+    }
+
+    if (scene->player != NULL && scene->slider != NULL) {
+        half = 0.6 * (0.5 + 1.5 * my_slider_value(scene->slider));
+        px = my_game_obj_world_x(scene->player);
+        py = my_game_obj_world_y(scene->player);
+        if (px < half) px = half;
+        if (px > vw - half) px = vw - half;
+        if (py < half) py = half;
+        if (py > vh - half) py = vh - half;
+        if (px != my_game_obj_world_x(scene->player) ||
+            py != my_game_obj_world_y(scene->player)) {
+            my_game_obj_set_position(scene->player, px, py);
+        }
+    }
 }
 
 static void demo_settings_layout(demo_scene* scene) {
@@ -797,6 +907,17 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
         return NULL;
     }
 
+    scene->world = my_scene_new(window, "demo.world");
+    scene->camera = my_camera_new("demo.camera");
+    if (scene->world == NULL || scene->camera == NULL) {
+        demo_free(scene);
+        return NULL;
+    }
+    my_camera_set_position(scene->camera, DEMO_WORLD_W * 0.5,
+                           DEMO_WORLD_H * 0.5);
+    my_camera_set_view_height(scene->camera, DEMO_WORLD_H);
+    my_camera_set_clear_color(scene->camera, 0.07, 0.08, 0.10, 1.0);
+
     scene->input = my_input_new();
     if (scene->input == NULL) {
         demo_free(scene);
@@ -807,6 +928,10 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
     my_input_bind_key_pair(scene->input, "move_y", SDLK_s, SDLK_w);
     my_input_bind_key_pair(scene->input, "move_y", SDLK_DOWN, SDLK_UP);
     my_input_bind_key(scene->input, "reset", SDLK_r);
+    my_input_bind_key_pair(scene->input, "camera_zoom", SDLK_MINUS, SDLK_EQUALS);
+    my_input_bind_key_pair(scene->input, "camera_yaw", SDLK_q, SDLK_e);
+    my_input_bind_key(scene->input, "camera_follow", SDLK_c);
+    my_input_bind_key(scene->input, "camera_reset", SDLK_z);
     my_input_bind_mouse(scene->input, "select", 1);
     my_input_bind_gamepad_axis(scene->input, "move_x",
                                SDL_CONTROLLER_AXIS_LEFTX, 0);
@@ -832,7 +957,9 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
     my_texture_put(texture);
     my_game_obj_set_position(scene->player, 10.0, 2.0);
     my_game_obj_set_color(scene->player, 1.0, 1.0, 1.0, 1.0);
-    if (my_game_obj_add_child((my_game_obj*)window, scene->player) != MY_OK) {
+    if (my_game_obj_add_child((my_game_obj*)scene->world, scene->player) != MY_OK) {
+        my_object_destroy(&scene->player->base);
+        scene->player = NULL;
         demo_free(scene);
         return NULL;
     }
@@ -849,9 +976,13 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
             demo_free(scene);
             return NULL;
         }
-        my_game_obj_set_position(&scene->buttons[i]->base, 2.5 + 2.0 * (double)i, 8.0);
-        if (my_game_obj_add_child((my_game_obj*)window,
+        my_game_obj_set_position(&scene->buttons[i]->base,
+                                 2.5 + 2.0 * (double)i,
+                                 DEMO_WORLD_H - 1.6);
+        if (my_game_obj_add_child((my_game_obj*)scene->world,
                                   &scene->buttons[i]->base) != MY_OK) {
+            my_object_destroy(&scene->buttons[i]->base.base);
+            scene->buttons[i] = NULL;
             demo_free(scene);
             return NULL;
         }
@@ -866,7 +997,8 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
         return NULL;
     }
     my_game_obj_set_position(&scene->slider->base, 4.5, 1.2);
-    if (my_game_obj_add_child((my_game_obj*)window, &scene->slider->base) != MY_OK) {
+    if (my_game_obj_add_child((my_game_obj*)scene->world,
+                              &scene->slider->base) != MY_OK) {
         my_object_destroy(&scene->slider->base.base);
         demo_free(scene);
         return NULL;
@@ -889,6 +1021,18 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
         if (scene->ui == NULL) {
             printf("[demo] UI root creation failed: %s\n", SDL_GetError());
         } else {
+            /* 相机显示区域是 UI 控件，默认全屏；z=-1000，永远在 HUD 下面 */
+            scene->camera_view = my_camera_view_new_fullscreen(
+                scene->ui, scene->camera, scene->world);
+            if (scene->camera_view == NULL) {
+                printf("[demo] camera view creation failed: %s\n", SDL_GetError());
+                demo_free(scene);
+                return NULL;
+            }
+            (void)my_object_listen(&scene->camera_view->base.base.base,
+                                   MY_EV_MASK(MY_EV_WHEEL), 20,
+                                   demo_camera_wheel, scene);
+
             scene->ui_panel = my_ui_panel_new(scene->ui, 12.0, 8.0, 420.0, 64.0,
                                               0.06, 0.07, 0.10, 0.82);
             if (font != NULL) {
@@ -1037,17 +1181,39 @@ static void demo_update(demo_scene* scene, double dt) {
     double ay;
     double px;
     double py;
-    double vw;
-    double vh;
     double scale;
     double half;
+    double zoom_axis;
+    double yaw_axis;
 
     if (scene == NULL || scene->player == NULL) {
         return;
     }
 
+    demo_layout_world(scene);
+
     if (my_input_pressed(scene->input, "reset")) {
         demo_reset(scene);
+    }
+
+    if (!scene->settings_open) {
+        if (my_input_pressed(scene->input, "camera_reset")) {
+            demo_camera_reset(scene);
+        }
+        if (my_input_pressed(scene->input, "camera_follow")) {
+            demo_camera_toggle_follow(scene);
+        }
+        zoom_axis = my_input_axis(scene->input, "camera_zoom");
+        yaw_axis = my_input_axis(scene->input, "camera_yaw");
+        if (zoom_axis != 0.0) {
+            my_camera_zoom_by(scene->camera,
+                              exp(zoom_axis * dt * 2.0));
+        }
+        if (yaw_axis != 0.0) {
+            my_camera_set_rotation(
+                scene->camera,
+                my_camera_world_rotation(scene->camera) + yaw_axis * dt * 60.0);
+        }
     }
 
     if (scene->settings_speed != NULL) {
@@ -1074,13 +1240,14 @@ static void demo_update(demo_scene* scene, double dt) {
         if (scene->hud_tick >= 15 ||
             scene->hud_last_clicks != scene->player_clicks ||
             scene->hud_last_scale != scale) {
-            char status[160];
+            char status[192];
             const char* old = my_ui_label_string(scene->ui_status);
 
             scene->hud_tick = 0;
             snprintf(status, sizeof(status),
-                     "R / Y: reset   ESC: quit   clicks: %u   scale: %.2f   speed: %.1f",
-                     scene->player_clicks, scale, scene->move_speed);
+                     "R/Y reset  C follow  Z camera  +/- zoom  Q/E yaw  "
+                     "wheel zoom  clicks:%u scale:%.2f",
+                     scene->player_clicks, scale);
             if (old == NULL || strcmp(old, status) != 0) {
                 (void)my_ui_label_set_text(scene->ui_status, status);
             }
@@ -1091,27 +1258,27 @@ static void demo_update(demo_scene* scene, double dt) {
 
     ax = my_input_axis(scene->input, "move_x");
     ay = my_input_axis(scene->input, "move_y");
-    if (ax == 0.0 && ay == 0.0) {
-        return;
+    if (ax != 0.0 || ay != 0.0) {
+        px = my_game_obj_world_x(scene->player) + ax * scene->move_speed * dt;
+        py = my_game_obj_world_y(scene->player) + ay * scene->move_speed * dt;
+        half = 0.6 * scale;
+
+        if (px < half) px = half;
+        if (px > DEMO_WORLD_W - half) px = DEMO_WORLD_W - half;
+        if (py < half) py = half;
+        if (py > DEMO_WORLD_H - half) py = DEMO_WORLD_H - half;
+
+        my_game_obj_set_position(scene->player, px, py);
     }
 
-    px = my_game_obj_world_x(scene->player) + ax * scene->move_speed * dt;
-    py = my_game_obj_world_y(scene->player) + ay * scene->move_speed * dt;
-    vw = scene->window->view_width;
-    vh = my_window_view_height(scene->window);
-    half = 0.6 * scale;
-
-    if (px < half) px = half;
-    if (px > vw - half) px = vw - half;
-    if (py < half) py = half;
-    if (py > vh - half) py = vh - half;
-
-    my_game_obj_set_position(scene->player, px, py);
+    /* 玩家先动，相机后跟；没有跟随/边界时这步是空操作 */
+    my_camera_update(scene->camera, dt);
 }
 
 static void demo_draw(demo_scene* scene) {
     my_renderer* renderer = scene->renderer;
 
+    demo_layout_world(scene);
     if (scene->settings_open) {
         demo_settings_layout(scene);
     }
@@ -1121,10 +1288,24 @@ static void demo_draw(demo_scene* scene) {
     if (my_renderer_begin(renderer, 1) != MY_OK) {
         return;
     }
-    if (scene->show_grid) {
-        draw_grid(renderer, scene->window);
+
+    /* 相机 pass：世界画在 camera_view 的像素矩形里 */
+    if (scene->camera_view != NULL &&
+        my_camera_view_begin_render(scene->camera_view, renderer, 1) == MY_OK) {
+        if (scene->show_grid) {
+            draw_grid(renderer, scene->camera_view);
+        }
+        my_camera_view_draw_scene(scene->camera_view, renderer);
+        my_camera_view_end_render(scene->camera_view, renderer);
     }
-    my_renderer_draw_children(renderer, (my_game_obj*)scene->window);
+
+    /* UI pass：永远最后画，盖在相机区域上面 */
+    if (scene->ui != NULL) {
+        my_renderer_draw_ui(renderer, (my_game_obj*)scene->ui);
+    }
+    if (scene->settings_ui != NULL) {
+        my_renderer_draw_ui(renderer, (my_game_obj*)scene->settings_ui);
+    }
     my_renderer_end(renderer);
 }
 
@@ -1143,7 +1324,7 @@ static int run_demo(int frames, const char* shot_path, const char* texture_path,
     Uint32 last;
     int frame = 0;
 
-    self = my_window_new("microYoukai - WASD / stick move | Settings | Y reset | ESC quit",
+    self = my_window_new("microYoukai - WASD move | C follow | Z camera | Settings | ESC quit",
                          WIN_PIXEL_W, WIN_PIXEL_H);
     if (self == NULL) {
         show_fatal("窗口创建失败（可能缺少显卡驱动）", SDL_GetError());
@@ -1170,6 +1351,9 @@ static int run_demo(int frames, const char* shot_path, const char* texture_path,
     printf("  left stick           : move (gamepad; Y resets)\n");
     printf("  click the 3 color buttons : retint the square (console logs)\n");
     printf("  drag the bottom slider    : resize the square\n");
+    printf("  C / Z                     : camera follow / reset\n");
+    printf("  + - / wheel               : camera zoom (visible height)\n");
+    printf("  Q / E                     : camera yaw (roll)\n");
     printf("  top-right Settings        : open the pixel UI settings menu\n");
     printf("  R / Y : reset        ESC : close settings / quit\n");
     printf("----------------\n");
@@ -1276,13 +1460,11 @@ static void auto_check(int cond, const char* name) {
     }
 }
 
-static int push_mouse(my_window* self, Uint32 type, double wx, double wy, int button) {
+static int push_mouse_pixel(my_window* self, Uint32 type, int px, int py,
+                            int button) {
     SDL_Event e;
-    int px = 0;
-    int py = 0;
     Uint32 window_id = SDL_GetWindowID(self->window);
 
-    my_window_world_to_pixel(self, wx, wy, &px, &py);
     memset(&e, 0, sizeof(e));
     if (type == SDL_MOUSEMOTION) {
         e.type = type;
@@ -1299,6 +1481,14 @@ static int push_mouse(my_window* self, Uint32 type, double wx, double wy, int bu
         e.button.clicks = 1;
     }
     return SDL_PushEvent(&e) == 1 ? 0 : -1;
+}
+
+static int push_mouse(my_window* self, Uint32 type, double wx, double wy, int button) {
+    int px = 0;
+    int py = 0;
+
+    my_window_world_to_pixel(self, wx, wy, &px, &py);
+    return push_mouse_pixel(self, type, px, py, button);
 }
 
 static int push_key(my_window* self, Uint32 type, int key) {
@@ -1386,6 +1576,7 @@ static int run_autotest(void) {
     my_window* self;
     demo_scene* scene;
     my_dispatcher* dispatcher;
+    my_dispatcher* world_dispatcher;
     double px;
     double py;
     double knob_x;
@@ -1406,6 +1597,7 @@ static int run_autotest(void) {
         return 1;
     }
     dispatcher = my_window_dispatcher(self);
+    world_dispatcher = my_scene_dispatcher(scene->world);
     printf("=== autotest ===\n");
 
     if (scene->ui_help != NULL) {
@@ -1446,8 +1638,10 @@ static int run_autotest(void) {
     auto_check(scene->player->render.r == scene->buttons[0]->base_r &&
                scene->player->render.g == scene->buttons[0]->base_g,
                "player color changed by button listener");
-    auto_check(my_dispatcher_focus(dispatcher) == &scene->buttons[0]->base,
-               "focus moved to button 0");
+    auto_check(my_dispatcher_focus(dispatcher) == &scene->camera_view->base.base,
+               "UI focus stays on camera view");
+    auto_check(my_dispatcher_focus(world_dispatcher) == &scene->buttons[0]->base,
+               "world focus moved to button 0");
 
     /* 3. 移出后 hover 清除 */
     ok &= push_mouse(self, SDL_MOUSEMOTION, 0.5, 0.5, 0) == 0;
@@ -1505,7 +1699,8 @@ static int run_autotest(void) {
     auto_check(my_slider_value(scene->slider) > 0.80 &&
                my_slider_value(scene->slider) < 0.90,
                "slider drag updates value (capture works)");
-    auto_check(my_dispatcher_pressed(dispatcher) == NULL, "capture released on mouse up");
+    auto_check(my_dispatcher_pressed(world_dispatcher) == NULL,
+               "capture released on mouse up");
 
     /* 6. 点击玩家拿到焦点 */
     px = my_game_obj_world_x(scene->player);
@@ -1514,7 +1709,7 @@ static int run_autotest(void) {
     my_window_pump(self);
     ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
     my_window_pump(self);
-    auto_check(my_dispatcher_focus(dispatcher) == scene->player,
+    auto_check(my_dispatcher_focus(world_dispatcher) == scene->player,
                "clicking player moves focus");
     auto_check(scene->player_clicks == 1, "player instance listener fired");
     ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
@@ -1531,7 +1726,7 @@ static int run_autotest(void) {
         target_phase_ok = 0;
         capture_before_target = 0;
 
-        cap = my_object_listen_capture(&self->base.base,
+        cap = my_object_listen_capture(&scene->world->base.base,
                                        MY_EV_MASK(MY_EV_MOUSE_DOWN),
                                        500, capture_probe, NULL);
         tgt = my_object_listen(&scene->player->base,
@@ -1569,7 +1764,7 @@ static int run_autotest(void) {
 
         capture_calls = 0;
         target_calls = 0;
-        cap = my_object_listen_capture(&self->base.base,
+        cap = my_object_listen_capture(&scene->world->base.base,
                                        MY_EV_MASK(MY_EV_MOUSE_DOWN),
                                        600, capture_eat, NULL);
         tgt = my_object_listen(&scene->player->base,
@@ -1606,21 +1801,21 @@ static int run_autotest(void) {
         ox = my_game_obj_world_x(scene->player);
         oy = my_game_obj_world_y(scene->player);
 
-        hit = my_dispatcher_pick(dispatcher, ox, oy);
+        hit = my_dispatcher_pick(world_dispatcher, ox, oy);
         auto_check(hit == scene->player, "pick cache finds the player");
-        before = my_dispatcher_pick_rebuilds(dispatcher);
+        before = my_dispatcher_pick_rebuilds(world_dispatcher);
 
-        hit = my_dispatcher_pick(dispatcher, ox, oy);
+        hit = my_dispatcher_pick(world_dispatcher, ox, oy);
         auto_check(hit == scene->player &&
-                   my_dispatcher_pick_rebuilds(dispatcher) == before,
+                   my_dispatcher_pick_rebuilds(world_dispatcher) == before,
                    "pick cache reused for repeated picks");
 
         my_game_obj_set_position(scene->player, ox + 1.0, oy);
-        auto_check(my_dispatcher_pick(dispatcher, ox, oy) != scene->player,
+        auto_check(my_dispatcher_pick(world_dispatcher, ox, oy) != scene->player,
                    "pick cache invalidated by object move");
-        auto_check(my_dispatcher_pick(dispatcher, ox + 1.0, oy) == scene->player,
+        auto_check(my_dispatcher_pick(world_dispatcher, ox + 1.0, oy) == scene->player,
                    "pick cache finds object at new position");
-        auto_check(my_dispatcher_pick_rebuilds(dispatcher) > before,
+        auto_check(my_dispatcher_pick_rebuilds(world_dispatcher) > before,
                    "pick cache rebuilt after move");
 
         my_game_obj_set_position(scene->player, ox, oy);
@@ -1724,10 +1919,25 @@ static int run_autotest(void) {
         }
 
         if (scene->settings_fullscreen != NULL) {
+            double vx0 = 0.0, vy0 = 0.0, vx1 = 0.0, vy1 = 0.0;
+
             ok &= click_ui_button(self, scene->settings_fullscreen) == 0;
             auto_check(scene->fullscreen_on == 1 &&
                        (SDL_GetWindowFlags(self->window) & SDL_WINDOW_FULLSCREEN) != 0,
                        "settings fullscreen enters fullscreen");
+            demo_draw(scene);
+            my_camera_view_visible_rect(scene->camera_view,
+                                        &vx0, &vy0, &vx1, &vy1);
+            auto_check(my_game_obj_world_y(&scene->buttons[0]->base) + 0.45 < vy1 &&
+                       my_game_obj_world_y(&scene->buttons[0]->base) - 0.45 > vy0 &&
+                       my_game_obj_world_x(&scene->buttons[0]->base) - 0.8 > vx0 &&
+                       my_game_obj_world_x(&scene->buttons[0]->base) + 0.8 < vx1,
+                       "world buttons stay in fullscreen camera view");
+            auto_check(scene->camera_view->pw == (double)self->pixel_width &&
+                       scene->camera_view->ph == (double)self->pixel_height,
+                       "fullscreen camera view covers the whole window");
+            (void)save_screenshot("obj/fullscreen.png",
+                                  self->pixel_width, self->pixel_height);
             ok &= click_ui_button(self, scene->settings_fullscreen) == 0;
             auto_check(scene->fullscreen_on == 0 &&
                        (SDL_GetWindowFlags(self->window) & SDL_WINDOW_FULLSCREEN) == 0,
@@ -1753,6 +1963,202 @@ static int run_autotest(void) {
         }
         my_slider_set_value(scene->slider, 0.5);
         scene->move_speed = 4.5;
+    }
+
+    /* 6g. 相机：屏幕/世界映射、缩放、旋转、UI 不受影响 */
+    {
+        double wx = 0.0, wy = 0.0, sx = 0.0, sy = 0.0;
+        double vx0 = 0.0, vy0 = 0.0, vx1 = 0.0, vy1 = 0.0;
+
+        demo_camera_reset(scene);
+        my_ui_update(scene->ui);
+
+        my_camera_view_pixel_to_world(scene->camera_view, 400.0, 300.0,
+                                      &wx, &wy);
+        auto_check(fabs(wx - DEMO_WORLD_W * 0.5) < 0.01 &&
+                   fabs(wy - DEMO_WORLD_H * 0.5) < 0.01,
+                   "camera center maps to view center");
+
+        my_camera_view_world_to_pixel(scene->camera_view,
+                                      DEMO_WORLD_W * 0.5,
+                                      DEMO_WORLD_H * 0.5, &sx, &sy);
+        auto_check(fabs(sx - 400.0) < 0.51 && fabs(sy - 300.0) < 0.51,
+                   "view center maps back to camera center");
+
+        my_camera_set_view_height(scene->camera, 4.8);
+        my_ui_update(scene->ui);
+        my_camera_view_visible_rect(scene->camera_view,
+                                    &vx0, &vy0, &vx1, &vy1);
+        auto_check(fabs((vy1 - vy0) - 4.8) < 0.01 &&
+                   fabs((vx1 - vx0) - 6.4) < 0.01,
+                   "camera view height controls visible metres");
+        my_camera_view_world_to_pixel(scene->camera_view,
+                                      DEMO_WORLD_W * 0.5,
+                                      DEMO_WORLD_H * 0.5 + 1.2, &sx, &sy);
+        auto_check(fabs(sx - 400.0) < 0.51 && fabs(sy - 150.0) < 0.51,
+                   "zoom maps 1.2m above centre to 150px");
+    }
+
+    /* 6h. 相机移动后：世界点击按相机映射，UI 仍固定在屏幕上 */
+    {
+        double sx = 0.0, sy = 0.0;
+        unsigned int before;
+
+        demo_camera_reset(scene);
+        my_camera_set_position(scene->camera,
+                               my_game_obj_world_x(&scene->buttons[0]->base),
+                               my_game_obj_world_y(&scene->buttons[0]->base));
+        my_camera_set_view_height(scene->camera, 4.8);
+        my_ui_update(scene->ui);
+
+        my_camera_view_world_to_pixel(scene->camera_view,
+                                      my_game_obj_world_x(&scene->buttons[0]->base),
+                                      my_game_obj_world_y(&scene->buttons[0]->base),
+                                      &sx, &sy);
+        before = my_button_clicks(scene->buttons[0]);
+        ok &= push_mouse_pixel(self, SDL_MOUSEMOTION,
+                               (int)(sx + 0.5), (int)(sy + 0.5), 0) == 0;
+        my_window_pump(self);
+        ok &= push_mouse_pixel(self, SDL_MOUSEBUTTONDOWN,
+                               (int)(sx + 0.5), (int)(sy + 0.5), 1) == 0;
+        my_window_pump(self);
+        ok &= push_mouse_pixel(self, SDL_MOUSEBUTTONUP,
+                               (int)(sx + 0.5), (int)(sy + 0.5), 1) == 0;
+        my_window_pump(self);
+        auto_check(my_button_clicks(scene->buttons[0]) == before + 1,
+                   "camera-mapped world click reaches button 0");
+        auto_check(my_dispatcher_focus(dispatcher) ==
+                       &scene->camera_view->base.base,
+                   "camera view owns UI focus for world clicks");
+
+        /* UI 按钮的屏幕位置不受相机影响 */
+        demo_camera_reset(scene);
+        my_camera_set_position(scene->camera, -100.0, -100.0);
+        my_ui_update(scene->ui);
+        before = my_ui_button_clicks(scene->ui_reset);
+        ok &= click_ui_button(self, scene->ui_reset) == 0;
+        auto_check(my_ui_button_clicks(scene->ui_reset) == before + 1,
+                   "UI stays fixed and clickable while camera moves");
+        demo_camera_reset(scene);
+        my_ui_update(scene->ui);
+    }
+
+    /* 6i. 相机旋转：世界->像素->世界往返 */
+    {
+        double wx = 0.0, wy = 0.0;
+        double sx = 0.0, sy = 0.0;
+
+        demo_camera_reset(scene);
+        my_camera_set_rotation(scene->camera, 90.0);
+        my_ui_update(scene->ui);
+        my_camera_view_world_to_pixel(scene->camera_view, 7.4, 4.8, &sx, &sy);
+        my_camera_view_pixel_to_world(scene->camera_view, sx, sy, &wx, &wy);
+        auto_check(fabs(wx - 7.4) < 0.01 && fabs(wy - 4.8) < 0.01,
+                   "rotated camera pixel/world roundtrip");
+        auto_check(fabs(sx - 400.0) > 1.0 || fabs(sy - 300.0) > 1.0,
+                   "rotation actually changes the mapping");
+
+        my_camera_set_view_height(scene->camera, 7.2);
+        my_camera_set_rotation(scene->camera, 25.0);
+        my_ui_update(scene->ui);
+        demo_draw(scene);
+        (void)save_screenshot("obj/camera-rotated.png",
+                              self->pixel_width, self->pixel_height);
+
+        demo_camera_reset(scene);
+        my_ui_update(scene->ui);
+    }
+
+    /* 6j. 跟随、死区、边界 */
+    {
+        demo_camera_reset(scene);
+        my_camera_set_position(scene->camera, 0.0, 0.0);
+        my_camera_follow(scene->camera, scene->player, 0.0);
+        my_camera_update(scene->camera, 0.0);
+        auto_check(fabs(my_camera_world_x(scene->camera) -
+                        my_game_obj_world_x(scene->player)) < 0.01 &&
+                   fabs(my_camera_world_y(scene->camera) -
+                        my_game_obj_world_y(scene->player)) < 0.01,
+                   "camera follow snaps to target");
+
+        my_camera_set_position(scene->camera, 0.0, 0.0);
+        my_camera_set_deadzone(scene->camera, 4.0, 4.0);
+        my_camera_update(scene->camera, 0.0);
+        /* player 在 (10,2)：x 差 10 > 2，y 差 2 正好在死区边缘 */
+        auto_check(fabs(my_camera_world_x(scene->camera) - 8.0) < 0.01 &&
+                   fabs(my_camera_world_y(scene->camera) - 0.0) < 0.01,
+                   "camera deadzone limits follow");
+        my_camera_set_deadzone(scene->camera, 0.0, 0.0);
+        my_camera_clear_follow(scene->camera);
+
+        my_camera_set_bounds(scene->camera, -5.0, -5.0, 5.0, 5.0);
+        my_camera_set_position(scene->camera, 20.0, 20.0);
+        my_camera_update(scene->camera, 0.0);
+        auto_check(fabs(my_camera_world_x(scene->camera) - 5.0) < 0.01 &&
+                   fabs(my_camera_world_y(scene->camera) - 5.0) < 0.01,
+                   "camera bounds clamp the centre");
+        my_camera_clear_bounds(scene->camera);
+        demo_camera_reset(scene);
+        my_ui_update(scene->ui);
+    }
+
+    /* 6k. 多机位：同一 scene，两个 view 各用各的矩形/相机 */
+    {
+        my_camera* camera2 = my_camera_new("camera2");
+        my_camera_view* view2 = NULL;
+
+        if (camera2 != NULL) {
+            my_camera_set_position(camera2, 2.5, 8.0);
+            my_camera_set_view_height(camera2, 4.8);
+            view2 = my_camera_view_new(scene->ui, camera2, scene->world,
+                                        600.0, 450.0, 160.0, 120.0);
+        }
+        auto_check(view2 != NULL, "second camera view created");
+        if (view2 != NULL) {
+            double wx = 0.0, wy = 0.0, sx = 0.0, sy = 0.0;
+
+            my_ui_update(scene->ui);
+            auto_check(fabs(view2->px - 600.0) < 0.51 &&
+                       fabs(view2->py - 450.0) < 0.51 &&
+                       fabs(view2->pw - 160.0) < 0.51 &&
+                       fabs(view2->ph - 120.0) < 0.51,
+                       "second camera view keeps its pixel rect");
+            my_camera_view_pixel_to_world(view2, 680.0, 510.0, &wx, &wy);
+            auto_check(fabs(wx - 2.5) < 0.01 && fabs(wy - 8.0) < 0.01,
+                       "second camera maps its own centre");
+            my_camera_view_world_to_pixel(view2, 2.5, 8.0, &sx, &sy);
+            auto_check(fabs(sx - 680.0) < 0.51 && fabs(sy - 510.0) < 0.51,
+                       "second camera maps back to its own centre");
+
+            if (my_renderer_begin(scene->renderer, 1) == MY_OK) {
+                if (my_camera_view_begin_render(scene->camera_view,
+                                                scene->renderer, 1) == MY_OK) {
+                    if (scene->show_grid) {
+                        draw_grid(scene->renderer, scene->camera_view);
+                    }
+                    (void)my_camera_view_draw_scene(scene->camera_view,
+                                                   scene->renderer);
+                    my_camera_view_end_render(scene->camera_view,
+                                              scene->renderer);
+                }
+                if (my_camera_view_begin_render(view2, scene->renderer, 1) ==
+                    MY_OK) {
+                    if (scene->show_grid) {
+                        draw_grid(scene->renderer, view2);
+                    }
+                    (void)my_camera_view_draw_scene(view2, scene->renderer);
+                    my_camera_view_end_render(view2, scene->renderer);
+                }
+                (void)my_renderer_draw_ui(scene->renderer,
+                                          (my_game_obj*)scene->ui);
+                my_renderer_end(scene->renderer);
+                (void)save_screenshot("obj/camera-split.png",
+                                      self->pixel_width, self->pixel_height);
+            }
+            my_camera_view_destroy(view2);
+        }
+        my_camera_destroy(camera2);
+        my_ui_update(scene->ui);
     }
 
     /* 7. 焦点对象被销毁：派发器必须忘掉它（不能悬垂） */

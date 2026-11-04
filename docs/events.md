@@ -1,6 +1,6 @@
 # 事件与输入
 
-本文对应 `include/my_event.h`、`src/my_event.c`、`include/my_input.h`、`src/my_input.c`，
+本文对应 `include/core/my_event.h`、`src/my_event.c`、`include/core/my_input.h`、`src/my_input.c`，
 以及它们在 `my_window` 里的 SDL 翻译层。
 
 > 用户 API 手册见 [api.md](api.md)；返回文档索引 [README.md](../README.md)。
@@ -9,17 +9,24 @@
 
 ```text
 SDL_Event
-   │  my_window_pump()：翻译（键鼠/手柄/热插拔）+ 像素/世界坐标换算 + 入队
+   │  my_window_pump()：翻译（键鼠/手柄/热插拔）+ 像素/屏幕坐标换算 + 入队
    ▼
 my_event（栈上 POD，不拥有资源）
-   │  my_dispatcher
-   │    ├─ 通知链：场景派发之前调用（输入映射、日志）
-   │    └─ 场景派发：命中测试 → 捕获（窗口→父）→ 目标 → 冒泡（父→窗口）
+   │
+   ├─ 窗口 dispatcher（根 = my_window）
+   │    ├─ 通知链：输入映射、日志
+   │    └─ UI 命中：HUD / 设置菜单 / my_camera_view
+   │          │
+   │          └─ 命中 camera_view：像素 -> 相机世界坐标
+   │                ▼
+   │              scene dispatcher（根 = my_scene）
+   │                 └─ 世界命中 → 捕获 → 目标 → 冒泡
    ▼
 ops->event（类行为） / 捕获监听器 / 普通实例监听器
 ```
 
 窗口不再持有 `on_key/on_mouse` 之类的函数指针；旧的回调字段已删除。
+世界对象不在窗口树下，由 `my_camera_view` 把事件转发给独立的 scene 派发器。
 
 ## 2. 事件结构
 
@@ -32,7 +39,7 @@ struct my_event {
     struct my_window* window;
 
     double px, py;          /* 像素（左上原点） */
-    double wx, wy;          /* 世界（米，左下原点） */
+    double wx, wy;          /* 米；窗口事件是屏幕空间，scene 事件是相机世界 */
 
     int button, pressed;
     int key, scancode, repeat, mods;
@@ -56,17 +63,17 @@ struct my_event {
 
 ## 3. 派发规则
 
-每个经过场景派发的事件走三段：
+每个经过派发器的事件走三段（根可以是窗口，也可以是 scene）：
 
 ```text
-window ─→ ... ─→ parent ─→ target ─→ parent ─→ ... ─→ window
-         capture            target            bubble
+root ─→ ... ─→ parent ─→ target ─→ parent ─→ ... ─→ root
+        capture            target            bubble
 ```
 
-- **捕获**：从窗口沿父链向下，到目标的父节点为止；只调用捕获监听器，
+- **捕获**：从根沿父链向下，到目标的父节点为止；只调用捕获监听器，
   **不调用 `ops->event`**，所以祖先控件不会在捕获阶段抢事件；
 - **目标**：调用 `ops->event`，然后调用该对象的全部监听器（捕获 + 普通）；
-- **冒泡**：从目标父节点向上到窗口；调用 `ops->event` 和普通监听器，跳过
+- **冒泡**：从目标父节点向上到根；调用 `ops->event` 和普通监听器，跳过
   捕获监听器；
 - 任意一步返回 `MY_EV_CONSUMED` 都会停止后续阶段。
 
@@ -76,7 +83,7 @@ window ─→ ... ─→ parent ─→ target ─→ parent ─→ ... ─→ wi
 | MOUSE_DOWN | 命中对象 | 同时设置 focus 和 pressed（指针捕获） |
 | MOUSE_UP | pressed | 抬起后释放捕获，重新计算 hover |
 | MOUSE_ENTER/LEAVE | 目标 | 派发器合成的，用来看 hover 变化 |
-| KEY_DOWN/UP/TEXT | focus，否则窗口 | 从焦点对象冒泡到窗口 |
+| KEY_DOWN/UP/TEXT | focus，否则窗口 | 从焦点对象冒泡到窗口；scene 里根是 scene |
 | GAMEPAD_BUTTON_*/AXIS | focus，否则窗口 | 和键盘一样走焦点链 |
 | GAMEPAD_ADDED/REMOVED | 窗口 | 热插拔通知 |
 | WHEEL | hover，否则窗口 | |
@@ -91,6 +98,40 @@ window ─→ ... ─→ parent ─→ target ─→ parent ─→ ... ─→ wi
 
 它**不在捕获阶段处理**，所以焦点对象可以先消费 `ESC`；业务只要在更里层消费
 事件，就不会触发默认动作。
+
+### 3.1 窗口 UI 与 scene 世界
+
+相机/场景把事件分成两棵独立的树：
+
+```text
+窗口 dispatcher（根 = my_window）
+  ├─ HUD / 设置菜单
+  └─ my_camera_view
+        │  命中后：像素 -> 相机世界
+        ▼
+      scene dispatcher（根 = my_scene）
+        └─ 世界对象
+```
+
+- 窗口树里没有世界对象；`my_camera_view` 是唯一入口；
+- 窗口派发器先按 UI 的 `world_z` 命中：普通 UI 控件优先于相机区域；
+- 命中 `my_camera_view` 时，view 用 `my_camera_view_pixel_to_world` 换算
+  `wx/wy`，复制事件后调用 `my_scene_dispatch`；
+- view 对指针事件返回 `MY_EV_CONSUMED`，所以窗口 UI 不会重复处理；
+- 键盘/文字/手柄事件在相机 view 获得窗口焦点时转发给 scene，
+  但返回 `MY_EV_CONTINUE`，让 `ESC` 等全局键继续冒泡到窗口；
+- scene 的 `focus/hover/pressed` 是独立的，不会和 UI 的焦点混在一起；
+- 窗口失焦 / 指针离开窗口时，view 的窗口 listener 会清掉 scene 的
+  hover/pressed，避免拖拽卡死。
+
+因此 `ev.wx/wy` 的含义取决于它来自哪棵派发器：
+
+| 派发器 | `wx/wy` |
+|---|---|
+| 窗口（UI） | 屏幕空间米数，`my_window_pixel_to_world` |
+| scene（世界） | 相机世界坐标，`my_camera_view_pixel_to_world` |
+
+详细架构见 [camera.md](camera.md)。
 
 ## 4. 四种处理者
 
@@ -216,6 +257,8 @@ bin\Debug\microYoukai.exe --autotest
 - 拾取缓存复用、对象移动后失效；
 - 左摇杆轴映射、手柄 `Y` 的按下/松开边沿；
 - 像素 UI 按钮点击、UI 滑块拖动（像素矩形命中 + 指针捕获）；
+- 相机 view 坐标换算后仍能点中世界按钮；相机移动时 UI 按钮位置不变；
+- 旋转/缩放相机的像素↔世界往返；第二个 camera view 的独立矩形；
 - 设置菜单打开、速度/缩放滑块、Grid 开关、Fullscreen 进入/退出、ESC 关闭、
   Close 按钮；
 - HUD/UI 文本成功渲染出纹理（有字体时）；
@@ -235,3 +278,5 @@ bin\Debug\microYoukai.exe --autotest
 - 手柄没有震动/触摸板/陀螺仪，也不加载自定义映射数据库。
 - 每个对象一次 draw call；对象很多时需要合批或更细的拾取缓存。
 - 像素 UI 只有绝对矩形 + 锚点，没有布局容器、滚动或键盘焦点导航。
+- 相机区域用 `glViewport + scissor` 直接画，不做 FBO 后处理；相机区域
+  不能单独旋转/模糊/做圆角，也不能把 UI 夹在相机区域内部（UI 永远在其上）。

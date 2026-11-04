@@ -8,7 +8,7 @@
 #ifndef MICRO_YOUKAI_MY_SLIDER_H
 #define MICRO_YOUKAI_MY_SLIDER_H
 
-#include "my_game_obj.h"
+#include "../core/my_game_obj.h"
 
 #define MY_SLIDER_MAGIC 0x4D59534Cu     /* 'MYSL' */
 

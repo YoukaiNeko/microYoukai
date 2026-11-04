@@ -12,8 +12,8 @@
 - **对象系统**：`my_object` 根对象，magic 校验、引用计数、场景树、每实例监听器；
 - **几何节点**：`my_game_obj`，米制坐标、锚点、旋转/缩放、世界矩阵缓存、
   矩形命中测试；
-- **窗口**：`my_window`，SDL 窗口 + GL 上下文 + 事件泵 + 像素/世界坐标换算，
-  固定视口宽度（默认 12.8m）；
+- **窗口**：`my_window`，SDL 窗口 + GL 上下文 + 事件泵 + 屏幕空间坐标换算，
+  固定 UI 视口宽度（默认 12.8m）；
 - **渲染**：`my_renderer`，OpenGL 2.0 / GLSL 1.10，按 `world_z` 稳定排序，
   纹理/纯色、UV 子矩形、翻转、透明度、调试线段；
 - **纹理**：`my_texture`，PNG/JPG 加载、引用计数、自动垂直翻转；
@@ -26,11 +26,30 @@
 - **手柄**：窗口自动打开最多 4 个 SDL GameController，支持热插拔、按钮、
   摇杆/扳机轴和死区；
 - **世界控件**：`my_button`、`my_slider`（米制，拖动使用指针捕获）；
+- **场景与相机**：`my_scene` 独立于窗口的虚拟世界；`my_camera` 正交机位
+  （中心/旋转/可见高度、跟随、死区、中心边界）；`my_camera_view` 是像素
+  矩形 UI 控件，支持一个世界多机位、分屏/画中画，UI 固定屏幕空间；
 - **设置菜单 Demo**：像素 UI 的第二层模态菜单，包含滑块、开关、关闭、
   ESC/背景关闭，实际控制移动速度、玩家缩放和网格显示；
 - **自动测试**：`--autotest` 用合成事件覆盖点击、拖动、按键、手柄、捕获、
   拾取缓存、设置菜单、焦点清理；
 - **XP 兼容**：PE 子系统 5.01、静态链接 gcc/C++ 运行时、DLL 随构建复制。
+
+## API 分层
+
+| 头文件 | 内容 | 使用场景 |
+|---|---|---|
+| [`microYoukai.h`](include/microYoukai.h) | `core.h` + `game.h` | 普通游戏/工具，一次引入全部 |
+| [`core.h`](include/core.h) | 对象、几何、窗口、渲染、场景/相机、纹理、字体/文字、事件、输入 | 只依赖底层，不引入控件/UI |
+| [`game.h`](include/game.h) | `my_button`、`my_slider`、`my_ui`、`my_camera_view` | 玩法/UI 层（会自动带进 core） |
+
+```c
+#include "microYoukai.h"   /* 全部 */
+/* 或 */
+#include "core.h"          /* 只用底层 */
+```
+
+`microYoukai.h` 是品牌名，刻意保留 CamelCase；其余类型/函数仍是 `my_*` 小写。
 
 ## 构建
 
@@ -85,6 +104,10 @@ Demo 操作：
 | 右上角 UI `Settings` | 打开像素 UI 设置菜单 |
 | 设置菜单 | Move speed / Player scale 滑块、Grid / Fullscreen 开关、Close |
 | `R` / 手柄 `Y` | 重置 |
+| `C` | 开关相机跟随玩家 |
+| `Z` | 相机回到世界中心、1x、0° |
+| `+` / `-` 或鼠标滚轮 | 相机拉近/拉远（改变可见高度） |
+| `Q` / `E` | 相机滚转 |
 | `ESC` | 关闭设置菜单；菜单关闭时退出 |
 
 **OpenGL 2.0+ 是硬要求**。只有 1.1（Windows 自带的 GDI Generic）时渲染器会
@@ -94,9 +117,14 @@ Demo 操作：
 
 ```text
 microYoukai/
-├── include/          公共头文件（my_engine.h 是统一入口）
+├── include/
+│   ├── microYoukai.h 统一入口（品牌名，CamelCase）
+│   ├── core.h        底层 API 入口
+│   ├── game.h        玩法层 API 入口
+│   ├── core/         my_object / 窗口 / 渲染 / 场景 / 相机 / 事件 / 输入 ...
+│   └── game/         世界控件 / 像素 UI / my_camera_view
 ├── src/              实现；main.c 是交互 demo
-├── docs/             api.md / my_object.md / events.md
+├── docs/             api.md / camera.md / my_object.md / events.md
 ├── win32sdk/         内置 MinGW 与 SDL2/SDL2_image/ttf/mixer/gettext
 ├── obj/              中间文件（按 Debug/Release 分目录）
 ├── bin/              可执行文件与运行期 DLL
@@ -110,6 +138,7 @@ microYoukai/
 | 文档 | 内容 |
 |---|---|
 | [docs/api.md](docs/api.md) | **用户 API 手册**：所有公开函数、所有权、捕获/冒泡、拾取缓存、手柄、屏幕文字、像素 UI、完整示例、FAQ |
+| [docs/camera.md](docs/camera.md) | **场景与相机**：`my_scene` / `my_camera` / `my_camera_view`、多机位、分屏/画中画、UI 与世界分离、坐标换算 |
 | [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机、与 Linux 内核的对照 |
 | [docs/events.md](docs/events.md) | 事件/输入的分层、派发规则、通知链、自动测试覆盖 |
 
@@ -118,12 +147,16 @@ microYoukai/
 > 仅示意，省略了全部错误处理；完整版见文档里的示例。
 
 ```c
-#include "my_engine.h"
+#include "microYoukai.h"
 
 int main(int argc, char* argv[])
 {
     my_window* win;
     my_renderer* r;
+    my_scene* world;
+    my_camera* cam;
+    my_ui* ui;
+    my_camera_view* view;
     my_game_obj* box;
 
     (void)argc;
@@ -131,22 +164,39 @@ int main(int argc, char* argv[])
 
     win = my_window_new("hello", 800, 600);
     r = my_renderer_new(win);
-    box = my_game_obj_new("box", 2.0, 2.0);
 
-    my_game_obj_set_position(box, 6.4, 3.0);
+    /* 世界：不挂在窗口下 */
+    world = my_scene_new(win, "world");
+    box = my_game_obj_new("box", 2.0, 2.0);
+    my_game_obj_set_position(box, 6.4, 4.8);
     my_game_obj_set_color(box, 0.9, 0.4, 0.2, 1.0);
-    my_game_obj_add_child((my_game_obj*)win, box);
+    my_game_obj_add_child((my_game_obj*)world, box);
+
+    /* 机位 + 屏幕显示区域（UI 控件） */
+    cam = my_camera_new("main");
+    my_camera_set_position(cam, 6.4, 4.8);
+    my_camera_set_view_height(cam, 9.6);
+
+    ui = my_ui_new(win);
+    view = my_camera_view_new_fullscreen(ui, cam, world);
 
     while (!my_window_should_close(win)) {
         my_window_pump(win);
+        my_camera_update(cam, 1.0 / 60.0);
+        my_ui_update(ui);
+
         if (my_renderer_begin(r, 1) == MY_OK) {
-            my_renderer_draw_children(r, (my_game_obj*)win);
+            my_camera_view_draw(view, r);
+            my_renderer_draw_ui(r, (my_game_obj*)ui);
             my_renderer_end(r);
         }
         my_window_present(win);
         SDL_Delay(16);
     }
 
+    my_camera_view_destroy(view);
+    my_scene_destroy(world);
+    my_camera_destroy(cam);
     my_renderer_free(r);
     my_window_destroy(win);
     return 0;
@@ -158,11 +208,12 @@ int main(int argc, char* argv[])
 
 ## 状态与边界
 
-当前实现覆盖“能玩的 2D demo”所需的最小闭环：窗口、渲染、纹理、事件
-（捕获/目标/冒泡）、键盘/鼠标/手柄输入、拾取缓存、TTF 屏幕文字、像素 UI
-套件和世界空间控件。尚未实现：逐像素命中、文本输入/IME、震动/触摸板、
-音频封装、资源管理、场景序列化、动画、物理。每个对象一次 draw call，拾取
-缓存按场景版本整体重建；对象极多时需要更细的脏区域。详见
+当前实现覆盖“能玩的 2D demo”所需的最小闭环：窗口、渲染、场景/正交相机/
+多机位、纹理、事件（捕获/目标/冒泡）、键盘/鼠标/手柄输入、拾取缓存、
+TTF 屏幕文字、像素 UI 套件和世界空间控件。尚未实现：逐像素命中、文本
+输入/IME、震动/触摸板、音频封装、资源管理、场景序列化、动画、物理。
+每个对象一次 draw call，拾取缓存按场景版本整体重建；对象极多时需要更细
+的脏区域。详见
 [docs/api.md 第 17 节](docs/api.md#17-内部-api-与当前边界)。
 
 ## 许可

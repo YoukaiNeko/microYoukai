@@ -1,9 +1,9 @@
 /* ===========================================================================
  * src/my_button.c
  * =========================================================================== */
-#include "my_button.h"
+#include "game/my_button.h"
 
-#include "my_event.h"
+#include "core/my_event.h"
 
 #include <stdlib.h>
 

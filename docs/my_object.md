@@ -5,7 +5,7 @@
 
 > 用户 API 总览与其余模块见 [api.md](api.md)；返回文档索引 [README.md](../README.md)。
 
-> 头文件：[`include/my_object.h`](../include/my_object.h)　实现：[`src/my_object.c`](../src/my_object.c)
+> 头文件：[`include/core/my_object.h`](../include/core/my_object.h)　实现：[`src/my_object.c`](../src/my_object.c)
 >
 > 编译标准：`-std=gnu11`（`_Static_assert` 需要 C11）。
 > 第 2 节的完整示例与第 5.5 节的排序片段已实测编译并运行（零警告），文中输出是真实结果；
@@ -56,7 +56,7 @@
 一个能跑的最小例子：定义 `my_sprite` 这个"类"，搭一棵树，跑三帧后整棵销毁。
 
 ```c
-#include "my_object.h"
+#include "core/my_object.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -366,22 +366,25 @@ struct my_object_ops {
 四步：定义结构体（基类第一位）→ 写 `*_of()` → 写 ops → 写构造函数。
 
 ```c
-typedef struct my_camera {
+typedef struct my_tag {
     my_object base;
-    double zoom;
+    int value;
     uint32_t magic;
-} my_camera;
+} my_tag;
 
-#define MY_CAMERA_MAGIC 0x43414D52u
+#define MY_TAG_MAGIC 0x4D595447u /* 'MYTG' */
 
-static my_camera* my_camera_of(my_object* self) {
-    my_camera* c = MY_CONTAINER_OF(self, my_camera, base);
-    if (c->magic != MY_CAMERA_MAGIC) {
+static my_tag* my_tag_of(my_object* self) {
+    my_tag* tag = MY_CONTAINER_OF(self, my_tag, base);
+    if (tag->magic != MY_TAG_MAGIC) {
         abort();
     }
-    return c;
+    return tag;
 }
 ```
+
+> 真正的 `my_camera` 派生自 `my_game_obj`（不是裸 `my_object`），因为它需要
+> 位置/旋转/世界矩阵；相机与多机位结构见 [camera.md](camera.md)。
 
 ### 5.2 失败路径：区分"已挂载"和"未挂载"的回收责任
 
