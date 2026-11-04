@@ -20,6 +20,8 @@
 
 #define MY_INPUT_MAX_ACTIONS  32
 #define MY_INPUT_MAX_BINDINGS 64
+#define MY_INPUT_MAX_GAMEPAD_BUTTONS 32
+#define MY_INPUT_MAX_GAMEPAD_AXES    8
 
 typedef struct my_input my_input;
 
@@ -30,6 +32,16 @@ void my_input_free(my_input* self);
 int my_input_bind_key(my_input* self, const char* action, int key);
 int my_input_bind_key_pair(my_input* self, const char* action, int negative, int positive);
 int my_input_bind_mouse(my_input* self, const char* action, int button);
+
+/* 手柄：button 用 SDL_CONTROLLER_BUTTON_*，axis 用 SDL_CONTROLLER_AXIS_*。
+ * invert 非 0 时轴值取反（例如左摇杆 Y 向上是 -1，世界坐标向上是 +1）。 */
+int my_input_bind_gamepad_button(my_input* self, const char* action, int button);
+int my_input_bind_gamepad_axis(my_input* self, const char* action, int axis,
+                               int invert);
+
+/* 摇杆死区，默认 0.2；范围 0..0.9 */
+void my_input_set_deadzone(my_input* self, double deadzone);
+double my_input_deadzone(const my_input* self);
 
 /* 挂到派发器的通知链；返回的节点用于摘链（dispatcher 销毁前必须先摘） */
 my_notifier* my_input_attach(my_input* self, my_dispatcher* dispatcher);

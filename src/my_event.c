@@ -14,6 +14,9 @@
 /* 单窗口：对象销毁时用它清理悬垂的 focus/hover/pressed */
 static my_dispatcher* g_active = NULL;
 
+/* 场景版本：任何可能影响拾取结果的变化都 +1，派发器据此重建缓存 */
+static unsigned int g_pick_generation = 1;
+
 /* --------------------------------------------------------------------------
  * 小工具
  * -------------------------------------------------------------------------- */
@@ -42,9 +45,10 @@ static int event_mask_ok(int type) {
 /* --------------------------------------------------------------------------
  * 监听器
  * -------------------------------------------------------------------------- */
-my_listener* my_object_listen(my_object* self, unsigned int mask, int priority,
-                              int (*call)(my_object*, my_event*, void*),
-                              void* userdata) {
+static my_listener* listen_add(my_object* self, unsigned int mask,
+                               unsigned int flags, int priority,
+                               int (*call)(my_object*, my_event*, void*),
+                               void* userdata) {
     my_listener* listener;
     my_list_head* node;
 
@@ -56,6 +60,7 @@ my_listener* my_object_listen(my_object* self, unsigned int mask, int priority,
         return NULL;
     }
     listener->mask = mask;
+    listener->flags = flags;
     listener->priority = priority;
     listener->call = call;
     listener->userdata = userdata;
@@ -71,6 +76,19 @@ my_listener* my_object_listen(my_object* self, unsigned int mask, int priority,
     }
     list_insert_before(&listener->node, node);
     return listener;
+}
+
+my_listener* my_object_listen(my_object* self, unsigned int mask, int priority,
+                              int (*call)(my_object*, my_event*, void*),
+                              void* userdata) {
+    return listen_add(self, mask, 0, priority, call, userdata);
+}
+
+my_listener* my_object_listen_capture(my_object* self, unsigned int mask,
+                                      int priority,
+                                      int (*call)(my_object*, my_event*, void*),
+                                      void* userdata) {
+    return listen_add(self, mask, MY_LISTENER_CAPTURE, priority, call, userdata);
 }
 
 void my_object_unlisten(my_listener* listener) {
@@ -177,6 +195,13 @@ void my_event_target_gone(my_object* obj) {
     }
 }
 
+void my_event_pick_invalidate(void) {
+    g_pick_generation++;
+    if (g_pick_generation == 0u) {
+        g_pick_generation = 1u;
+    }
+}
+
 /* --------------------------------------------------------------------------
  * 队列
  * -------------------------------------------------------------------------- */
@@ -228,23 +253,27 @@ static int pick_push(my_dispatcher* self, my_game_obj* obj) {
     return 1;
 }
 
-static void pick_collect(my_dispatcher* self, my_game_obj* obj) {
+static int pick_collect(my_dispatcher* self, my_game_obj* obj) {
     my_object* child;
 
     if (obj == NULL || !my_game_obj_valid(obj) || obj->visible == 0) {
-        return;
+        return 1;
     }
-    if (obj->width > 0.0 && obj->height > 0.0 && obj->render.a > 0.0) {
+    if (obj->pickable != 0 && obj->width > 0.0 && obj->height > 0.0 &&
+        obj->render.a > 0.0) {
         if (!pick_push(self, obj)) {
-            return;
+            return 0;
         }
     }
     child = my_object_first_child(&obj->base);
     while (child != NULL) {
         my_game_obj* game = MY_CONTAINER_OF(child, my_game_obj, base);
-        pick_collect(self, game);
+        if (!pick_collect(self, game)) {
+            return 0;
+        }
         child = my_object_next_sibling(child);
     }
+    return 1;
 }
 
 static int pick_compare(const void* lhs, const void* rhs) {
@@ -260,26 +289,48 @@ static int pick_compare(const void* lhs, const void* rhs) {
     return a->seq - b->seq;
 }
 
-my_game_obj* my_dispatcher_pick(my_dispatcher* self, double wx, double wy) {
+/* 重建拾取缓存：收集所有可命中对象，按 world_z 稳定排序。
+ * 只在场景版本变化时调用；指针事件本身不再重排。 */
+static void pick_rebuild(my_dispatcher* self) {
     my_object* child;
+
+    self->pick_count = 0;
+    self->pick_failed = 0;
+
+    child = my_object_first_child(&window_root(self)->base);
+    while (child != NULL) {
+        my_game_obj* game = MY_CONTAINER_OF(child, my_game_obj, base);
+
+        if (!pick_collect(self, game)) {
+            self->pick_failed = 1;
+            break;
+        }
+        child = my_object_next_sibling(child);
+    }
+
+    if (!self->pick_failed && self->pick_count > 1) {
+        qsort(self->picks, (size_t)self->pick_count, sizeof(self->picks[0]),
+              pick_compare);
+    }
+    self->pick_generation = g_pick_generation;
+    self->pick_ready = self->pick_failed ? 0 : 1;
+    self->pick_rebuilds++;
+}
+
+my_game_obj* my_dispatcher_pick(my_dispatcher* self, double wx, double wy) {
     int i;
 
     if (self == NULL || self->window == NULL) {
         return NULL;
     }
 
-    self->pick_count = 0;
-    child = my_object_first_child(&window_root(self)->base);
-    while (child != NULL) {
-        my_game_obj* game = MY_CONTAINER_OF(child, my_game_obj, base);
-        pick_collect(self, game);
-        child = my_object_next_sibling(child);
+    if (!self->pick_ready || self->pick_generation != g_pick_generation) {
+        pick_rebuild(self);
+    }
+    if (self->pick_failed) {
+        return NULL;
     }
 
-    if (self->pick_count > 1) {
-        qsort(self->picks, (size_t)self->pick_count, sizeof(self->picks[0]),
-              pick_compare);
-    }
     for (i = self->pick_count - 1; i >= 0; i--) {
         if (my_game_obj_contains(self->picks[i].obj, wx, wy)) {
             return self->picks[i].obj;
@@ -291,12 +342,21 @@ my_game_obj* my_dispatcher_pick(my_dispatcher* self, double wx, double wy) {
 /* --------------------------------------------------------------------------
  * 派发
  * -------------------------------------------------------------------------- */
-static int call_object(my_game_obj* obj, my_event* ev) {
+/* phase 决定调用哪些处理者：
+ *   CAPTURE：只调捕获监听器，不调 ops->event（避免祖先控件抢事件）
+ *   TARGET ：ops->event + 全部监听器
+ *   BUBBLE ：ops->event + 普通监听器（跳过捕获监听器）
+ * 注意 MY_EV_PHASE_* 的数值变了（CAPTURE 现在是 1），业务应使用宏。 */
+static int call_object(my_game_obj* obj, my_event* ev, int phase) {
     my_object* base = &obj->base;
     my_list_head* node;
     int consumed = 0;
 
-    if (base->ops != NULL && base->ops->event != NULL) {
+    ev->target = obj;
+    ev->phase = phase;
+
+    if (phase != MY_EV_PHASE_CAPTURE &&
+        base->ops != NULL && base->ops->event != NULL) {
         if (base->ops->event(base, ev) == MY_EV_CONSUMED) {
             consumed = 1;
         }
@@ -307,6 +367,14 @@ static int call_object(my_game_obj* obj, my_event* ev) {
         my_listener* listener = MY_CONTAINER_OF(node, my_listener, node);
         node = node->next;              /* 允许在回调里 unlisten */
 
+        if (phase == MY_EV_PHASE_CAPTURE &&
+            (listener->flags & MY_LISTENER_CAPTURE) == 0u) {
+            continue;
+        }
+        if (phase == MY_EV_PHASE_BUBBLE &&
+            (listener->flags & MY_LISTENER_CAPTURE) != 0u) {
+            continue;
+        }
         if (!event_mask_ok(ev->type) || (listener->mask & MY_EV_MASK(ev->type)) == 0) {
             continue;
         }
@@ -323,22 +391,30 @@ static int call_object(my_game_obj* obj, my_event* ev) {
     return consumed;
 }
 
-static int dispatch_chain(my_dispatcher* self, my_game_obj* target, my_event* ev) {
-    my_game_obj* node = target;
-    my_game_obj* root = window_root(self);
-    int first = 1;
+static int call_stops(my_game_obj* obj, my_event* ev, int phase) {
+    return call_object(obj, ev, phase) || (ev->flags & MY_EVF_HANDLED);
+}
 
-    if (target == NULL) {
+/* 捕获：从窗口沿父链向下，直到目标的父节点；目标是单独的目标阶段。
+ * 递归写法的栈深度 = 场景深度，调用前已校验节点。 */
+static int dispatch_capture(my_game_obj* node, my_game_obj* target, my_event* ev) {
+    my_game_obj* parent = my_game_obj_parent(node);
+
+    if (parent != NULL) {
+        if (dispatch_capture(parent, target, ev)) {
+            return 1;
+        }
+    }
+    if (node == target) {
         return 0;
     }
+    return call_stops(node, ev, MY_EV_PHASE_CAPTURE);
+}
+
+/* 冒泡：目标的父节点一路向上到窗口 */
+static int dispatch_bubble(my_game_obj* node, my_game_obj* root, my_event* ev) {
     while (node != NULL) {
-        if (!my_game_obj_valid(node)) {
-            break;
-        }
-        ev->target = node;
-        ev->phase = first ? MY_EV_PHASE_TARGET : MY_EV_PHASE_BUBBLE;
-        first = 0;
-        if (call_object(node, ev) || (ev->flags & MY_EVF_HANDLED)) {
+        if (call_stops(node, ev, MY_EV_PHASE_BUBBLE)) {
             return 1;
         }
         if (node == root) {
@@ -347,6 +423,21 @@ static int dispatch_chain(my_dispatcher* self, my_game_obj* target, my_event* ev
         node = my_game_obj_parent(node);
     }
     return 0;
+}
+
+static int dispatch_chain(my_dispatcher* self, my_game_obj* target, my_event* ev) {
+    my_game_obj* root = window_root(self);
+
+    if (target == NULL || !my_game_obj_valid(target)) {
+        return 0;
+    }
+    if (dispatch_capture(target, target, ev)) {
+        return 1;
+    }
+    if (call_stops(target, ev, MY_EV_PHASE_TARGET)) {
+        return 1;
+    }
+    return dispatch_bubble(my_game_obj_parent(target), root, ev);
 }
 
 static void synthetic(my_dispatcher* self, const my_event* source, int type,
@@ -456,6 +547,9 @@ static int route(my_dispatcher* self, my_event* ev) {
     case MY_EV_KEY_DOWN:
     case MY_EV_KEY_UP:
     case MY_EV_TEXT:
+    case MY_EV_GAMEPAD_BUTTON_DOWN:
+    case MY_EV_GAMEPAD_BUTTON_UP:
+    case MY_EV_GAMEPAD_AXIS:
         dispatch_key(self, ev);
         break;
 
@@ -546,4 +640,8 @@ void my_dispatcher_set_focus(my_dispatcher* self, my_game_obj* obj) {
 
 unsigned int my_dispatcher_dropped(const my_dispatcher* self) {
     return self != NULL ? self->dropped : 0;
+}
+
+unsigned int my_dispatcher_pick_rebuilds(const my_dispatcher* self) {
+    return self != NULL ? self->pick_rebuilds : 0;
 }

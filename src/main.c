@@ -11,6 +11,7 @@
  *   microYoukai.exe --frames 600    指定帧数
  *   microYoukai.exe --shot out.png  第一帧存成 PNG（调试用）
  *   microYoukai.exe --texture a.png 用指定图片代替内置棋盘纹理
+ *   microYoukai.exe --settings      启动时直接打开设置菜单
  *   microYoukai.exe --autotest      自动交互测试（不点鼠标）
  *   microYoukai.exe --selftest      库自检
  *
@@ -25,6 +26,11 @@
 #include "my_button.h"
 #include "my_slider.h"
 #include "my_input.h"
+#include "my_text.h"
+#include "my_ui.h"
+#include "my_ui_label.h"
+#include "my_ui_button.h"
+#include "my_ui_slider.h"
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
@@ -338,6 +344,33 @@ struct demo_scene {
     my_button* buttons[3];
     my_slider* slider;
 
+    my_ui* ui;
+    my_ui_panel* ui_panel;
+    my_ui_label* ui_help;
+    my_ui_label* ui_status;
+    my_ui_button* ui_reset;
+    my_ui_button* ui_settings;
+
+    my_ui* settings_ui;
+    my_ui_panel* settings_backdrop;
+    my_ui_panel* settings_dialog;
+    my_ui_label* settings_title;
+    my_ui_label* settings_speed_label;
+    my_ui_label* settings_scale_label;
+    my_ui_slider* settings_speed;
+    my_ui_slider* settings_scale;
+    my_ui_button* settings_grid;
+    my_ui_button* settings_fullscreen;
+    my_ui_button* settings_close;
+    int settings_open;
+    int show_grid;
+    int fullscreen_on;
+
+    unsigned int hud_tick;
+    unsigned int hud_last_clicks;
+    double hud_last_scale;
+    double move_speed;
+
     unsigned int player_clicks;
 };
 
@@ -504,6 +537,244 @@ static void demo_free(demo_scene* scene) {
     free(scene);
 }
 
+/* 找一个系统字体；找不到就跳过 HUD，不影响 demo 其余部分 */
+static const char* find_font_path(void) {
+    static const char* candidates[] = {
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/tahoma.ttf",
+        "C:/Windows/Fonts/verdana.ttf",
+        "C:/Windows/Fonts/simsun.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        NULL
+    };
+    int i;
+
+    for (i = 0; candidates[i] != NULL; i++) {
+        FILE* file = fopen(candidates[i], "rb");
+
+        if (file != NULL) {
+            fclose(file);
+            return candidates[i];
+        }
+    }
+    return NULL;
+}
+
+static void demo_reset(demo_scene* scene) {
+    if (scene == NULL || scene->player == NULL) {
+        return;
+    }
+    my_game_obj_set_position(scene->player, 10.0, 2.0);
+    my_game_obj_set_color(scene->player, 1.0, 1.0, 1.0, 1.0);
+    my_game_obj_set_alpha(scene->player, 1.0);
+    if (scene->slider != NULL) {
+        my_slider_set_value(scene->slider, 0.5);
+    }
+    if (scene->settings_speed != NULL) {
+        my_ui_slider_set_value(scene->settings_speed, 0.5);
+    }
+    if (scene->settings_scale != NULL) {
+        my_ui_slider_set_value(scene->settings_scale, 0.5);
+    }
+    scene->move_speed = 4.5;
+    printf("[demo] reset\n");
+}
+
+static int ui_reset_clicked(my_object* self, my_event* ev, void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_reset(scene);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static void demo_settings_layout(demo_scene* scene) {
+    double width;
+    double height;
+    double left;
+    double top;
+
+    if (scene == NULL || scene->settings_ui == NULL ||
+        !my_window_valid(scene->window)) {
+        return;
+    }
+    width = (double)scene->window->pixel_width;
+    height = (double)scene->window->pixel_height;
+    left = (width - 420.0) * 0.5;
+    top = (height - 320.0) * 0.5;
+    if (left < 0.0) left = 0.0;
+    if (top < 0.0) top = 0.0;
+
+    if (scene->settings_backdrop != NULL) {
+        my_ui_widget_set_rect(&scene->settings_backdrop->base, 0.0, 0.0,
+                              width, height);
+        my_ui_widget_set_anchor(&scene->settings_backdrop->base, 0.0, 0.0);
+    }
+    if (scene->settings_dialog != NULL) {
+        my_ui_widget_set_rect(&scene->settings_dialog->base, left, top,
+                              420.0, 320.0);
+        my_ui_widget_set_anchor(&scene->settings_dialog->base, 0.0, 0.0);
+    }
+    if (scene->settings_title != NULL) {
+        my_ui_widget_set_rect(&scene->settings_title->base,
+                              0.0, top + 24.0, 0.0, 0.0);
+        my_ui_widget_set_anchor(&scene->settings_title->base, 0.5, 0.0);
+    }
+    if (scene->settings_speed_label != NULL) {
+        my_ui_widget_set_rect(&scene->settings_speed_label->base,
+                              left + 20.0, top + 70.0, 0.0, 0.0);
+        my_ui_widget_set_anchor(&scene->settings_speed_label->base, 0.0, 0.0);
+    }
+    if (scene->settings_speed != NULL) {
+        my_ui_widget_set_rect(&scene->settings_speed->base,
+                              left + 20.0, top + 94.0, 380.0, 12.0);
+        my_ui_widget_set_anchor(&scene->settings_speed->base, 0.0, 0.0);
+    }
+    if (scene->settings_scale_label != NULL) {
+        my_ui_widget_set_rect(&scene->settings_scale_label->base,
+                              left + 20.0, top + 124.0, 0.0, 0.0);
+        my_ui_widget_set_anchor(&scene->settings_scale_label->base, 0.0, 0.0);
+    }
+    if (scene->settings_scale != NULL) {
+        my_ui_widget_set_rect(&scene->settings_scale->base,
+                              left + 20.0, top + 148.0, 380.0, 12.0);
+        my_ui_widget_set_anchor(&scene->settings_scale->base, 0.0, 0.0);
+    }
+    if (scene->settings_grid != NULL) {
+        my_ui_widget_set_rect(&scene->settings_grid->base,
+                              left + 110.0, top + 185.0, 200.0, 32.0);
+        my_ui_widget_set_anchor(&scene->settings_grid->base, 0.0, 0.0);
+    }
+    if (scene->settings_fullscreen != NULL) {
+        my_ui_widget_set_rect(&scene->settings_fullscreen->base,
+                              left + 110.0, top + 225.0, 200.0, 32.0);
+        my_ui_widget_set_anchor(&scene->settings_fullscreen->base, 0.0, 0.0);
+    }
+    if (scene->settings_close != NULL) {
+        my_ui_widget_set_rect(&scene->settings_close->base,
+                              left + 150.0, top + 270.0, 120.0, 32.0);
+        my_ui_widget_set_anchor(&scene->settings_close->base, 0.0, 0.0);
+    }
+}
+
+static void demo_settings_show(demo_scene* scene, int show) {
+    double speed;
+    double scale;
+
+    if (scene == NULL || scene->settings_ui == NULL) {
+        return;
+    }
+    scene->settings_open = show != 0;
+    if (!scene->settings_open) {
+        my_game_obj_set_visible(&scene->settings_ui->base, 0);
+        printf("[demo] settings closed\n");
+        return;
+    }
+
+    demo_settings_layout(scene);
+    if (scene->settings_speed != NULL) {
+        speed = (scene->move_speed - 1.0) / 7.0;
+        if (speed < 0.0) speed = 0.0;
+        if (speed > 1.0) speed = 1.0;
+        my_ui_slider_set_value(scene->settings_speed, speed);
+    }
+    if (scene->settings_scale != NULL && scene->slider != NULL) {
+        scale = my_slider_value(scene->slider);
+        my_ui_slider_set_value(scene->settings_scale, scale);
+    }
+    my_game_obj_set_visible(&scene->settings_ui->base, 1);
+    my_ui_update(scene->settings_ui);
+    printf("[demo] settings opened\n");
+}
+
+static int settings_open_clicked(my_object* self, my_event* ev, void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_settings_show(scene, 1);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int settings_close_clicked(my_object* self, my_event* ev, void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_settings_show(scene, 0);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int settings_backdrop_clicked(my_object* self, my_event* ev,
+                                     void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_DOWN) {
+        demo_settings_show(scene, 0);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int settings_grid_clicked(my_object* self, my_event* ev, void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        scene->show_grid = !scene->show_grid;
+        (void)my_ui_button_set_text(scene->settings_grid,
+                                    scene->show_grid ? "Grid: ON" : "Grid: OFF");
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int settings_fullscreen_clicked(my_object* self, my_event* ev,
+                                       void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+    int on;
+
+    (void)self;
+    if (ev->type != MY_EV_MOUSE_UP || (ev->flags & MY_EVF_CLICKED) == 0) {
+        return MY_EV_CONTINUE;
+    }
+    on = !scene->fullscreen_on;
+    if (my_window_set_fullscreen(scene->window, on) == MY_OK) {
+        scene->fullscreen_on = on;
+        (void)my_ui_button_set_text(scene->settings_fullscreen,
+                                    on ? "Fullscreen: ON" : "Fullscreen: OFF");
+        if (scene->settings_backdrop != NULL) {
+            (void)my_ui_widget_set_rect(&scene->settings_backdrop->base,
+                                        0.0, 0.0,
+                                        (double)scene->window->pixel_width,
+                                        (double)scene->window->pixel_height);
+        }
+    }
+    return MY_EV_CONSUMED;
+}
+
+static int demo_key_events(my_object* self, my_event* ev, void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
+
+    (void)self;
+    if (scene->settings_open && ev->type == MY_EV_KEY_DOWN &&
+        ev->key == SDLK_ESCAPE) {
+        demo_settings_show(scene, 0);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
 static demo_scene* demo_create(my_window* window, const char* texture_path) {
     static const double colors[3][3] = {
         { 0.85, 0.25, 0.25 },
@@ -518,6 +789,8 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
     if (scene == NULL) {
         return NULL;
     }
+    scene->show_grid = 1;
+    scene->move_speed = 4.5;
     scene->window = window;
     scene->renderer = my_renderer_new(window);
     if (scene->renderer == NULL) {
@@ -536,6 +809,12 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
     my_input_bind_key_pair(scene->input, "move_y", SDLK_DOWN, SDLK_UP);
     my_input_bind_key(scene->input, "reset", SDLK_r);
     my_input_bind_mouse(scene->input, "select", 1);
+    my_input_bind_gamepad_axis(scene->input, "move_x",
+                               SDL_CONTROLLER_AXIS_LEFTX, 0);
+    my_input_bind_gamepad_axis(scene->input, "move_y",
+                               SDL_CONTROLLER_AXIS_LEFTY, 1);
+    my_input_bind_gamepad_button(scene->input, "reset",
+                                 SDL_CONTROLLER_BUTTON_Y);
     scene->input_node = my_input_attach(scene->input, my_window_dispatcher(window));
 
     texture = texture_path != NULL ? my_texture_load(texture_path) : make_demo_texture();
@@ -595,6 +874,162 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
     }
     my_slider_set_value(scene->slider, 0.5);
 
+    /* 像素坐标 UI：面板 + 标签 + 按钮 + 滑块，全部用 my_ui 布局 */
+    {
+        const char* font_path = find_font_path();
+        my_font* font = NULL;
+
+        if (font_path != NULL) {
+            font = my_font_load(font_path, 16);
+        }
+        if (font == NULL) {
+            printf("[demo] no usable font; UI text disabled (%s)\n", SDL_GetError());
+        }
+
+        scene->ui = my_ui_new(window);
+        if (scene->ui == NULL) {
+            printf("[demo] UI root creation failed: %s\n", SDL_GetError());
+        } else {
+            scene->ui_panel = my_ui_panel_new(scene->ui, 12.0, 8.0, 420.0, 64.0,
+                                              0.06, 0.07, 0.10, 0.82);
+            if (font != NULL) {
+                scene->ui_help = my_ui_label_new(
+                    scene->ui, font,
+                    "WASD / left stick: move   LMB: buttons   drag: scale",
+                    20.0, 14.0);
+                scene->ui_status = my_ui_label_new(
+                    scene->ui, font,
+                    "R / Y: reset   ESC: quit   clicks: 0   scale: 1.25   speed: 4.5",
+                    20.0, 38.0);
+
+                scene->ui_reset = my_ui_button_new(
+                    scene->ui, -116.0, 8.0, 96.0, 32.0, font, "Reset",
+                    0.82, 0.25, 0.25);
+                if (scene->ui_reset != NULL) {
+                    my_ui_widget_set_anchor(&scene->ui_reset->base, 1.0, 0.0);
+                    (void)my_object_listen(&scene->ui_reset->base.base.base,
+                                           MY_EV_MASK(MY_EV_MOUSE_UP),
+                                           10, ui_reset_clicked, scene);
+                }
+                scene->ui_settings = my_ui_button_new(
+                    scene->ui, -12.0, 8.0, 96.0, 32.0, font, "Settings",
+                    0.24, 0.42, 0.68);
+                if (scene->ui_settings != NULL) {
+                    my_ui_widget_set_anchor(&scene->ui_settings->base, 1.0, 0.0);
+                    (void)my_object_listen(&scene->ui_settings->base.base.base,
+                                           MY_EV_MASK(MY_EV_MOUSE_UP),
+                                           10, settings_open_clicked, scene);
+                }
+            }
+
+            if (scene->ui_help != NULL) {
+                my_ui_label_set_color(scene->ui_help, 0.92, 0.94, 0.98, 1.0);
+            }
+            if (scene->ui_status != NULL) {
+                my_ui_label_set_color(scene->ui_status, 0.78, 0.84, 0.92, 1.0);
+            }
+            my_ui_update(scene->ui);
+        }
+
+        /* 设置菜单：独立的第二层 my_ui，z=2000，默认隐藏 */
+        if (font != NULL) {
+            scene->settings_ui = my_ui_new(window);
+        }
+        if (scene->settings_ui != NULL) {
+            my_game_obj_set_z(&scene->settings_ui->base, 2000.0);
+            scene->settings_backdrop = my_ui_panel_new(
+                scene->settings_ui, 0.0, 0.0,
+                (double)window->pixel_width, (double)window->pixel_height,
+                0.02, 0.02, 0.03, 0.68);
+            if (scene->settings_backdrop != NULL) {
+                my_game_obj_set_pickable(&scene->settings_backdrop->base.base, 1);
+                (void)my_object_listen(
+                    &scene->settings_backdrop->base.base.base,
+                    MY_EV_MASK(MY_EV_MOUSE_DOWN), 10,
+                    settings_backdrop_clicked, scene);
+            }
+
+            scene->settings_dialog = my_ui_panel_new(
+                scene->settings_ui, 0.0, 0.0, 420.0, 320.0,
+                0.10, 0.11, 0.14, 0.97);
+            if (scene->settings_dialog != NULL) {
+                my_game_obj_set_z(&scene->settings_dialog->base.base, 1.0);
+                my_game_obj_set_pickable(&scene->settings_dialog->base.base, 1);
+            }
+
+            if (font != NULL) {
+                scene->settings_title = my_ui_label_new(
+                    scene->settings_ui, font, "Settings", 0.0, 0.0);
+                scene->settings_speed_label = my_ui_label_new(
+                    scene->settings_ui, font, "Move speed", 0.0, 0.0);
+                scene->settings_scale_label = my_ui_label_new(
+                    scene->settings_ui, font, "Player scale", 0.0, 0.0);
+                if (scene->settings_title != NULL) {
+                    my_ui_label_set_color(scene->settings_title,
+                                          0.96, 0.97, 1.0, 1.0);
+                }
+                if (scene->settings_speed_label != NULL) {
+                    my_ui_label_set_color(scene->settings_speed_label,
+                                          0.82, 0.86, 0.94, 1.0);
+                }
+                if (scene->settings_scale_label != NULL) {
+                    my_ui_label_set_color(scene->settings_scale_label,
+                                          0.82, 0.86, 0.94, 1.0);
+                }
+
+                scene->settings_speed = my_ui_slider_new(
+                    scene->settings_ui, 0.0, 0.0, 380.0, 12.0, 14.0, 24.0);
+                if (scene->settings_speed != NULL) {
+                    my_ui_slider_set_value(scene->settings_speed, 0.5);
+                }
+                scene->settings_scale = my_ui_slider_new(
+                    scene->settings_ui, 0.0, 0.0, 380.0, 12.0, 14.0, 24.0);
+                if (scene->settings_scale != NULL) {
+                    my_ui_slider_set_value(scene->settings_scale, 0.5);
+                }
+
+                scene->settings_grid = my_ui_button_new(
+                    scene->settings_ui, 0.0, 0.0, 200.0, 32.0, font,
+                    "Grid: ON", 0.24, 0.52, 0.38);
+                if (scene->settings_grid != NULL) {
+                    (void)my_object_listen(&scene->settings_grid->base.base.base,
+                                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                                           settings_grid_clicked, scene);
+                }
+                scene->settings_fullscreen = my_ui_button_new(
+                    scene->settings_ui, 0.0, 0.0, 200.0, 32.0, font,
+                    "Fullscreen: OFF", 0.30, 0.42, 0.62);
+                if (scene->settings_fullscreen != NULL) {
+                    (void)my_object_listen(
+                        &scene->settings_fullscreen->base.base.base,
+                        MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                        settings_fullscreen_clicked, scene);
+                }
+                scene->settings_close = my_ui_button_new(
+                    scene->settings_ui, 0.0, 0.0, 120.0, 32.0, font,
+                    "Close", 0.42, 0.44, 0.50);
+                if (scene->settings_close != NULL) {
+                    (void)my_object_listen(&scene->settings_close->base.base.base,
+                                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                                           settings_close_clicked, scene);
+                }
+            }
+            demo_settings_layout(scene);
+            my_ui_update(scene->settings_ui);
+            my_game_obj_set_visible(&scene->settings_ui->base, 0);
+        }
+
+        if (scene->settings_ui != NULL) {
+            (void)my_object_listen(&window->base.base,
+                                   MY_EV_MASK(MY_EV_KEY_DOWN), 1000,
+                                   demo_key_events, scene);
+        }
+
+        if (font != NULL) {
+            my_font_put(font);
+        }
+    }
+
     return scene;
 }
 
@@ -612,15 +1047,47 @@ static void demo_update(demo_scene* scene, double dt) {
         return;
     }
 
+    if (my_input_pressed(scene->input, "reset")) {
+        demo_reset(scene);
+    }
+
+    if (scene->settings_speed != NULL) {
+        scene->move_speed = 1.0 + 7.0 * my_ui_slider_value(scene->settings_speed);
+    } else {
+        scene->move_speed = 4.5;
+    }
+
+    /* 设置菜单里的 scale 滑块是主滑块的镜像 */
+    if (scene->settings_open && scene->settings_scale != NULL) {
+        double value = my_ui_slider_value(scene->settings_scale);
+
+        if (value != my_slider_value(scene->slider)) {
+            my_slider_set_value(scene->slider, value);
+        }
+    }
+
     scale = 0.5 + 1.5 * my_slider_value(scene->slider);
     my_game_obj_set_scale(scene->player, scale, scale);
 
-    if (my_input_pressed(scene->input, "reset")) {
-        my_game_obj_set_position(scene->player, 10.0, 2.0);
-        my_game_obj_set_color(scene->player, 1.0, 1.0, 1.0, 1.0);
-        my_game_obj_set_alpha(scene->player, 1.0);
-        my_slider_set_value(scene->slider, 0.5);
-        printf("[demo] reset by R\n");
+    /* 像素 HUD：状态文字限频更新，布局由 my_ui_update 统一同步 */
+    if (scene->ui_status != NULL) {
+        scene->hud_tick++;
+        if (scene->hud_tick >= 15 ||
+            scene->hud_last_clicks != scene->player_clicks ||
+            scene->hud_last_scale != scale) {
+            char status[160];
+            const char* old = my_ui_label_string(scene->ui_status);
+
+            scene->hud_tick = 0;
+            snprintf(status, sizeof(status),
+                     "R / Y: reset   ESC: quit   clicks: %u   scale: %.2f   speed: %.1f",
+                     scene->player_clicks, scale, scene->move_speed);
+            if (old == NULL || strcmp(old, status) != 0) {
+                (void)my_ui_label_set_text(scene->ui_status, status);
+            }
+            scene->hud_last_clicks = scene->player_clicks;
+            scene->hud_last_scale = scale;
+        }
     }
 
     ax = my_input_axis(scene->input, "move_x");
@@ -629,8 +1096,8 @@ static void demo_update(demo_scene* scene, double dt) {
         return;
     }
 
-    px = my_game_obj_world_x(scene->player) + ax * 4.0 * dt;
-    py = my_game_obj_world_y(scene->player) + ay * 4.0 * dt;
+    px = my_game_obj_world_x(scene->player) + ax * scene->move_speed * dt;
+    py = my_game_obj_world_y(scene->player) + ay * scene->move_speed * dt;
     vw = scene->window->view_width;
     vh = my_window_view_height(scene->window);
     half = 0.6 * scale;
@@ -646,10 +1113,18 @@ static void demo_update(demo_scene* scene, double dt) {
 static void demo_draw(demo_scene* scene) {
     my_renderer* renderer = scene->renderer;
 
+    if (scene->settings_open) {
+        demo_settings_layout(scene);
+    }
+    my_ui_update(scene->ui);
+    my_ui_update(scene->settings_ui);
+
     if (my_renderer_begin(renderer, 1) != MY_OK) {
         return;
     }
-    draw_grid(renderer, scene->window);
+    if (scene->show_grid) {
+        draw_grid(renderer, scene->window);
+    }
     my_renderer_draw_children(renderer, (my_game_obj*)scene->window);
     my_renderer_end(renderer);
 }
@@ -662,13 +1137,14 @@ static void show_fatal(const char* title, const char* detail) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "microYoukai", message, NULL);
 }
 
-static int run_demo(int frames, const char* shot_path, const char* texture_path) {
+static int run_demo(int frames, const char* shot_path, const char* texture_path,
+                    int start_settings) {
     my_window* self;
     demo_scene* scene;
     Uint32 last;
     int frame = 0;
 
-    self = my_window_new("microYoukai - WASD move | click buttons | drag slider | R reset | ESC quit",
+    self = my_window_new("microYoukai - WASD / stick move | Settings | Y reset | ESC quit",
                          WIN_PIXEL_W, WIN_PIXEL_H);
     if (self == NULL) {
         show_fatal("窗口创建失败（可能缺少显卡驱动）", SDL_GetError());
@@ -681,6 +1157,9 @@ static int run_demo(int frames, const char* shot_path, const char* texture_path)
         my_window_destroy(self);
         return 1;
     }
+    if (start_settings) {
+        demo_settings_show(scene, 1);
+    }
 
     printf("=== microYoukai interactive demo ===\n");
     printf("  GL     : %s\n", my_renderer_gl_version(scene->renderer));
@@ -689,9 +1168,11 @@ static int run_demo(int frames, const char* shot_path, const char* texture_path)
            self->base.width, self->base.height, my_window_ppm(self));
     printf("--- controls ---\n");
     printf("  W A S D / arrow keys : move the checker square\n");
+    printf("  left stick           : move (gamepad; Y resets)\n");
     printf("  click the 3 color buttons : retint the square (console logs)\n");
     printf("  drag the bottom slider    : resize the square\n");
-    printf("  R : reset        ESC : quit\n");
+    printf("  top-right Settings        : open the pixel UI settings menu\n");
+    printf("  R / Y : reset        ESC : close settings / quit\n");
     printf("----------------\n");
 
     last = SDL_GetTicks();
@@ -746,6 +1227,49 @@ static int run_demo(int frames, const char* shot_path, const char* texture_path)
  * ========================================================================== */
 static int auto_fail = 0;
 
+static int capture_calls;
+static int target_calls;
+static int capture_phase_ok;
+static int target_phase_ok;
+static int capture_before_target;
+
+static int capture_probe(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    (void)userdata;
+    if (ev->type == MY_EV_MOUSE_DOWN) {
+        capture_calls++;
+        if (ev->phase == MY_EV_PHASE_CAPTURE) {
+            capture_phase_ok = 1;
+        }
+        if (target_calls == 0) {
+            capture_before_target = 1;
+        }
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int target_probe(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    (void)userdata;
+    if (ev->type == MY_EV_MOUSE_DOWN) {
+        target_calls++;
+        if (ev->phase == MY_EV_PHASE_TARGET) {
+            target_phase_ok = 1;
+        }
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int capture_eat(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    (void)userdata;
+    if (ev->type == MY_EV_MOUSE_DOWN) {
+        capture_calls++;
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
 static void auto_check(int cond, const char* name) {
     printf("[%s] %s\n", cond ? " OK " : "FAIL", name);
     if (!cond) {
@@ -792,6 +1316,73 @@ static int push_key(my_window* self, Uint32 type, int key) {
     return SDL_PushEvent(&e) == 1 ? 0 : -1;
 }
 
+/* 合成手柄事件：没有真实设备也能测输入映射 */
+static int push_gamepad_button(my_window* self, int button, int down) {
+    SDL_Event e;
+
+    (void)self;
+    memset(&e, 0, sizeof(e));
+    e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+    e.cbutton.which = 0;
+    e.cbutton.button = (Uint8)button;
+    e.cbutton.state = down ? SDL_PRESSED : SDL_RELEASED;
+    return SDL_PushEvent(&e) == 1 ? 0 : -1;
+}
+
+static int push_gamepad_axis(my_window* self, int axis, int value) {
+    SDL_Event e;
+
+    (void)self;
+    memset(&e, 0, sizeof(e));
+    e.type = SDL_CONTROLLERAXISMOTION;
+    e.caxis.which = 0;
+    e.caxis.axis = (Uint8)axis;
+    e.caxis.value = (Sint16)value;
+    return SDL_PushEvent(&e) == 1 ? 0 : -1;
+}
+
+static int click_ui_button(my_window* self, my_ui_button* button) {
+    double x;
+    double y;
+
+    if (button == NULL) {
+        return -1;
+    }
+    x = my_game_obj_world_x(&button->base.base) +
+        0.5 * button->base.base.width;
+    y = my_game_obj_world_y(&button->base.base) -
+        0.5 * button->base.base.height;
+
+    if (push_mouse(self, SDL_MOUSEMOTION, x, y, 0) != 0) return -1;
+    my_window_pump(self);
+    if (push_mouse(self, SDL_MOUSEBUTTONDOWN, x, y, 1) != 0) return -1;
+    my_window_pump(self);
+    if (push_mouse(self, SDL_MOUSEBUTTONUP, x, y, 1) != 0) return -1;
+    my_window_pump(self);
+    return 0;
+}
+
+static int drag_ui_slider(my_window* self, my_ui_slider* slider, double value) {
+    double x;
+    double y;
+
+    if (slider == NULL) {
+        return -1;
+    }
+    x = my_game_obj_world_x(&slider->base.base) +
+        value * slider->base.base.width;
+    y = my_game_obj_world_y(&slider->base.base) -
+        0.5 * slider->base.base.height;
+
+    if (push_mouse(self, SDL_MOUSEMOTION, x, y, 0) != 0) return -1;
+    my_window_pump(self);
+    if (push_mouse(self, SDL_MOUSEBUTTONDOWN, x, y, 1) != 0) return -1;
+    my_window_pump(self);
+    if (push_mouse(self, SDL_MOUSEBUTTONUP, x, y, 1) != 0) return -1;
+    my_window_pump(self);
+    return 0;
+}
+
 static int run_autotest(void) {
     my_window* self;
     demo_scene* scene;
@@ -817,6 +1408,16 @@ static int run_autotest(void) {
     }
     dispatcher = my_window_dispatcher(self);
     printf("=== autotest ===\n");
+
+    if (scene->ui_help != NULL) {
+        auto_check(my_ui_label_valid(scene->ui_help) &&
+                   scene->ui_help->text != NULL &&
+                   my_text_pixel_width(scene->ui_help->text) > 0 &&
+                   my_text_pixel_height(scene->ui_help->text) > 0,
+                   "UI label rendered to a texture");
+    } else {
+        printf("[autotest] UI text skipped (no usable system font)\n");
+    }
 
     /* 先把 SDL 里启动阶段积压的事件（窗口显示/光标位置）排空，
      * 否则它们会排在我们注入的事件之后，把 hover 覆盖掉。 */
@@ -920,6 +1521,230 @@ static int run_autotest(void) {
     ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
     my_window_pump(self);
 
+    /* 6b. capture 阶段：窗口先看到，目标随后 */
+    {
+        my_listener* cap = NULL;
+        my_listener* tgt = NULL;
+
+        capture_calls = 0;
+        target_calls = 0;
+        capture_phase_ok = 0;
+        target_phase_ok = 0;
+        capture_before_target = 0;
+
+        cap = my_object_listen_capture(&self->base.base,
+                                       MY_EV_MASK(MY_EV_MOUSE_DOWN),
+                                       500, capture_probe, NULL);
+        tgt = my_object_listen(&scene->player->base,
+                               MY_EV_MASK(MY_EV_MOUSE_DOWN),
+                               500, target_probe, NULL);
+
+        px = my_game_obj_world_x(scene->player);
+        py = my_game_obj_world_y(scene->player);
+        ok &= push_mouse(self, SDL_MOUSEMOTION, px, py, 0) == 0;
+        my_window_pump(self);
+        ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
+        my_window_pump(self);
+        ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
+        my_window_pump(self);
+
+        auto_check(cap != NULL && tgt != NULL,
+                   "capture and target listeners registered");
+        auto_check(capture_calls == 1 && target_calls == 1,
+                   "capture and target both run");
+        auto_check(capture_phase_ok && target_phase_ok && capture_before_target,
+                   "capture phase runs before target");
+
+        if (cap != NULL) {
+            my_object_unlisten(cap);
+        }
+        if (tgt != NULL) {
+            my_object_unlisten(tgt);
+        }
+    }
+
+    /* 6b-2. 捕获监听器可以消费事件，目标阶段不会执行 */
+    {
+        my_listener* cap = NULL;
+        my_listener* tgt = NULL;
+
+        capture_calls = 0;
+        target_calls = 0;
+        cap = my_object_listen_capture(&self->base.base,
+                                       MY_EV_MASK(MY_EV_MOUSE_DOWN),
+                                       600, capture_eat, NULL);
+        tgt = my_object_listen(&scene->player->base,
+                               MY_EV_MASK(MY_EV_MOUSE_DOWN),
+                               600, target_probe, NULL);
+
+        px = my_game_obj_world_x(scene->player);
+        py = my_game_obj_world_y(scene->player);
+        ok &= push_mouse(self, SDL_MOUSEMOTION, px, py, 0) == 0;
+        my_window_pump(self);
+        ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
+        my_window_pump(self);
+        ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
+        my_window_pump(self);
+
+        auto_check(capture_calls == 1 && target_calls == 0,
+                   "capture listener can consume before target");
+
+        if (cap != NULL) {
+            my_object_unlisten(cap);
+        }
+        if (tgt != NULL) {
+            my_object_unlisten(tgt);
+        }
+    }
+
+    /* 6c. 拾取缓存：重复拾取不重排，位置变化后自动失效 */
+    {
+        my_game_obj* hit;
+        double ox;
+        double oy;
+        unsigned int before;
+
+        ox = my_game_obj_world_x(scene->player);
+        oy = my_game_obj_world_y(scene->player);
+
+        hit = my_dispatcher_pick(dispatcher, ox, oy);
+        auto_check(hit == scene->player, "pick cache finds the player");
+        before = my_dispatcher_pick_rebuilds(dispatcher);
+
+        hit = my_dispatcher_pick(dispatcher, ox, oy);
+        auto_check(hit == scene->player &&
+                   my_dispatcher_pick_rebuilds(dispatcher) == before,
+                   "pick cache reused for repeated picks");
+
+        my_game_obj_set_position(scene->player, ox + 1.0, oy);
+        auto_check(my_dispatcher_pick(dispatcher, ox, oy) != scene->player,
+                   "pick cache invalidated by object move");
+        auto_check(my_dispatcher_pick(dispatcher, ox + 1.0, oy) == scene->player,
+                   "pick cache finds object at new position");
+        auto_check(my_dispatcher_pick_rebuilds(dispatcher) > before,
+                   "pick cache rebuilt after move");
+
+        my_game_obj_set_position(scene->player, ox, oy);
+    }
+
+    /* 6d. 手柄映射：用合成 SDL 事件，不需要真实设备 */
+    my_input_begin_frame(scene->input);
+    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTX, 32767) == 0;
+    my_window_pump(self);
+    auto_check(my_input_axis(scene->input, "move_x") > 0.9,
+               "left stick maps to +move_x");
+
+    my_input_begin_frame(scene->input);
+    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTX, 0) == 0;
+    my_window_pump(self);
+    auto_check(my_input_axis(scene->input, "move_x") == 0.0,
+               "left stick release clears axis");
+
+    my_input_begin_frame(scene->input);
+    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTY, -32767) == 0;
+    my_window_pump(self);
+    auto_check(my_input_axis(scene->input, "move_y") > 0.9,
+               "left stick Y is inverted for +move_y");
+    my_input_begin_frame(scene->input);
+    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTY, 0) == 0;
+    my_window_pump(self);
+
+    my_input_begin_frame(scene->input);
+    ok &= push_gamepad_button(self, SDL_CONTROLLER_BUTTON_Y, 1) == 0;
+    my_window_pump(self);
+    auto_check(my_input_pressed(scene->input, "reset") == 1 &&
+               my_input_down(scene->input, "reset") == 1,
+               "gamepad Y maps to reset");
+    ok &= push_gamepad_button(self, SDL_CONTROLLER_BUTTON_Y, 0) == 0;
+    my_window_pump(self);
+    auto_check(my_input_released(scene->input, "reset") == 1 &&
+               my_input_down(scene->input, "reset") == 0,
+               "gamepad Y release clears reset");
+
+    /* 6e. 像素 UI：Reset 按钮 */
+    if (scene->ui_reset != NULL) {
+        unsigned int before = my_ui_button_clicks(scene->ui_reset);
+
+        my_game_obj_set_position(scene->player, 3.0, 3.0);
+        my_slider_set_value(scene->slider, 0.9);
+        if (scene->settings_speed != NULL) {
+            my_ui_slider_set_value(scene->settings_speed, 0.8);
+        }
+        if (scene->settings_scale != NULL) {
+            my_ui_slider_set_value(scene->settings_scale, 0.9);
+        }
+        my_ui_update(scene->ui);
+
+        ok &= click_ui_button(self, scene->ui_reset) == 0;
+
+        auto_check(my_game_obj_world_x(scene->player) == 10.0 &&
+                   my_slider_value(scene->slider) == 0.5 &&
+                   (scene->settings_speed == NULL ||
+                    my_ui_slider_value(scene->settings_speed) == 0.5) &&
+                   (scene->settings_scale == NULL ||
+                    my_ui_slider_value(scene->settings_scale) == 0.5) &&
+                   scene->move_speed == 4.5,
+                   "UI reset button resets state");
+        auto_check(my_ui_button_clicks(scene->ui_reset) == before + 1,
+                   "UI button click counted");
+    }
+
+    /* 6f. 像素 UI：设置菜单（打开、滑块、开关、ESC、关闭） */
+    if (scene->settings_ui != NULL && scene->ui_settings != NULL) {
+        int grid_before = scene->show_grid;
+
+        ok &= click_ui_button(self, scene->ui_settings) == 0;
+        auto_check(scene->settings_open == 1,
+                   "settings button opens the menu");
+
+        if (scene->settings_speed != NULL) {
+            ok &= drag_ui_slider(self, scene->settings_speed, 0.85) == 0;
+            auto_check(my_ui_slider_value(scene->settings_speed) > 0.8 &&
+                       my_ui_slider_value(scene->settings_speed) < 0.9,
+                       "settings speed slider drags");
+        }
+
+        if (scene->settings_scale != NULL) {
+            ok &= drag_ui_slider(self, scene->settings_scale, 0.75) == 0;
+            my_input_begin_frame(scene->input);
+            demo_update(scene, 0.0);
+            auto_check(my_slider_value(scene->slider) > 0.7 &&
+                       my_slider_value(scene->slider) < 0.8,
+                       "settings scale mirrors world slider");
+            auto_check(scene->move_speed > 6.0,
+                       "settings speed affects movement");
+        }
+
+        if (scene->settings_grid != NULL) {
+            ok &= click_ui_button(self, scene->settings_grid) == 0;
+            auto_check(scene->show_grid != grid_before,
+                       "settings grid toggle flips");
+            ok &= click_ui_button(self, scene->settings_grid) == 0;
+            auto_check(scene->show_grid == grid_before,
+                       "settings grid toggle restores");
+        }
+
+        ok &= push_key(self, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
+        my_window_pump(self);
+        auto_check(scene->settings_open == 0 &&
+                   my_window_should_close(self) == 0,
+                   "ESC closes settings, not the app");
+
+        ok &= click_ui_button(self, scene->ui_settings) == 0;
+        auto_check(scene->settings_open == 1, "settings menu reopens");
+        ok &= click_ui_button(self, scene->settings_close) == 0;
+        auto_check(scene->settings_open == 0, "close button hides settings");
+
+        if (scene->settings_speed != NULL) {
+            my_ui_slider_set_value(scene->settings_speed, 0.5);
+        }
+        if (scene->settings_scale != NULL) {
+            my_ui_slider_set_value(scene->settings_scale, 0.5);
+        }
+        my_slider_set_value(scene->slider, 0.5);
+        scene->move_speed = 4.5;
+    }
+
     /* 7. 焦点对象被销毁：派发器必须忘掉它（不能悬垂） */
     {
         my_game_obj* temp = my_game_obj_new("temp", 0.5, 0.5);
@@ -963,6 +1788,7 @@ int main(int argc, char* argv[]) {
     int frames = DEFAULT_FRAMES;
     int selftest = 0;
     int autotest = 0;
+    int settings = 0;
     const char* shot = NULL;
     const char* texture = NULL;
     int i;
@@ -972,6 +1798,8 @@ int main(int argc, char* argv[]) {
             selftest = 1;
         } else if (strcmp(argv[i], "--autotest") == 0) {
             autotest = 1;
+        } else if (strcmp(argv[i], "--settings") == 0) {
+            settings = 1;
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
@@ -987,5 +1815,5 @@ int main(int argc, char* argv[]) {
     if (autotest) {
         return run_autotest();
     }
-    return run_demo(frames, shot, texture);
+    return run_demo(frames, shot, texture, settings);
 }

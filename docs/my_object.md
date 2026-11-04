@@ -3,6 +3,8 @@
 `my_object` 是 microYoukai 引擎的**根对象**：一个用 C 模拟面向对象的最小内核（名字、引用计数、父子树、行为表）。
 写法参照 Linux 内核的 `kobject` / `kref` / `file_operations` / `list_head` / `container_of`。
 
+> 用户 API 总览与其余模块见 [api.md](api.md)；返回文档索引 [README.md](../README.md)。
+
 > 头文件：[`include/my_object.h`](../include/my_object.h)　实现：[`src/my_object.c`](../src/my_object.c)
 >
 > 编译标准：`-std=gnu11`（`_Static_assert` 需要 C11）。

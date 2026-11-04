@@ -38,6 +38,115 @@ int my_window_valid(const my_window* self) {
 }
 
 /* --------------------------------------------------------------------------
+ * 手柄：槽位表 + instance id 查找
+ * SDL 的 ADDED 事件给的是设备索引，REMOVED/按钮/轴给的是 instance id。
+ * -------------------------------------------------------------------------- */
+static int gamepad_slot_for_id(my_window* self, SDL_JoystickID id) {
+    int i;
+
+    if (self == NULL || !self->gamepads_ready) {
+        return -1;
+    }
+    for (i = 0; i < MY_WINDOW_MAX_GAMEPADS; i++) {
+        SDL_Joystick* joystick;
+
+        if (self->gamepads[i] == NULL) {
+            continue;
+        }
+        joystick = SDL_GameControllerGetJoystick(self->gamepads[i]);
+        if (joystick != NULL && SDL_JoystickInstanceID(joystick) == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void gamepad_close_slot(my_window* self, int slot) {
+    if (self == NULL || slot < 0 || slot >= MY_WINDOW_MAX_GAMEPADS) {
+        return;
+    }
+    if (self->gamepads[slot] != NULL) {
+        SDL_GameControllerClose(self->gamepads[slot]);
+        self->gamepads[slot] = NULL;
+        if (self->gamepad_count > 0) {
+            self->gamepad_count--;
+        }
+    }
+}
+
+static int gamepad_open(my_window* self, int device_index) {
+    SDL_GameController* pad;
+    SDL_Joystick* joystick;
+    SDL_JoystickID id;
+    int slot;
+
+    if (self == NULL || !self->gamepads_ready) {
+        return -1;
+    }
+    pad = SDL_GameControllerOpen(device_index);
+    if (pad == NULL) {
+        return -1;
+    }
+    joystick = SDL_GameControllerGetJoystick(pad);
+    id = joystick != NULL ? SDL_JoystickInstanceID(joystick) : (SDL_JoystickID)-1;
+    if (id >= 0) {
+        slot = gamepad_slot_for_id(self, id);
+        if (slot >= 0) {                /* 已经打开过，别重复占槽 */
+            SDL_GameControllerClose(pad);
+            return slot;
+        }
+    }
+
+    for (slot = 0; slot < MY_WINDOW_MAX_GAMEPADS; slot++) {
+        if (self->gamepads[slot] == NULL) {
+            break;
+        }
+    }
+    if (slot >= MY_WINDOW_MAX_GAMEPADS) {
+        SDL_GameControllerClose(pad);
+        return -1;
+    }
+    self->gamepads[slot] = pad;
+    self->gamepad_count++;
+    return slot;
+}
+
+static void window_gamepads_init(my_window* self) {
+    int i;
+    int count;
+
+    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+        self->gamepads_ready = 0;
+        return;                         /* 没有手柄子系统不影响键鼠 */
+    }
+    self->gamepads_ready = 1;
+    SDL_GameControllerEventState(SDL_ENABLE);
+
+    count = SDL_NumJoysticks();
+    for (i = 0; i < count; i++) {
+        if (SDL_IsGameController(i)) {
+            (void)gamepad_open(self, i);
+        }
+    }
+}
+
+static void window_gamepads_free(my_window* self) {
+    int i;
+
+    for (i = 0; i < MY_WINDOW_MAX_GAMEPADS; i++) {
+        if (self->gamepads[i] != NULL) {
+            SDL_GameControllerClose(self->gamepads[i]);
+            self->gamepads[i] = NULL;
+        }
+    }
+    self->gamepad_count = 0;
+    if (self->gamepads_ready) {
+        SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+        self->gamepads_ready = 0;
+    }
+}
+
+/* --------------------------------------------------------------------------
  * 视口尺寸刷新：像素变了 -> 米制视口高度按宽高比重算 -> 标脏
  * 注意：这里只改"窗口自己"的 width/height（视口米数），场景对象不受影响。
  * -------------------------------------------------------------------------- */
@@ -63,6 +172,8 @@ static void window_release(my_object* self) {
 
     game = MY_CONTAINER_OF(self, my_game_obj, base);
     window = MY_CONTAINER_OF(game, my_window, base);
+
+    window_gamepads_free(window);
 
     /* 派发器先走一步：它可能还握着 focus/hover/pressed 的弱引用 */
     my_dispatcher_free(&window->input);
@@ -100,6 +211,10 @@ static int window_default_event(my_object* self, my_event* ev, void* userdata) {
     my_window* window = (my_window*)userdata;
 
     (void)self;
+    /* 捕获阶段先于焦点对象；ESC 必须留给业务，不能在这里提前关窗 */
+    if (ev->phase == MY_EV_PHASE_CAPTURE) {
+        return MY_EV_CONTINUE;
+    }
     if (ev->type == MY_EV_QUIT) {
         my_window_request_close(window);
         return MY_EV_CONSUMED;
@@ -179,6 +294,7 @@ my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
     (void)my_object_listen(&self->base.base,
                            MY_EV_MASK(MY_EV_QUIT) | MY_EV_MASK(MY_EV_KEY_DOWN),
                            -1000, window_default_event, self);
+    window_gamepads_init(self);
 
     g_current = self;
     return self;
@@ -211,6 +327,7 @@ static void event_begin(my_event* ev, my_window* self, int type) {
     ev->type = type;
     ev->window = self;
     ev->time_ms = (double)SDL_GetTicks();
+    ev->gamepad = -1;
 }
 
 static void push_pointer(my_window* self, int type, int px, int py,
@@ -330,6 +447,60 @@ int my_window_pump(my_window* self) {
             my_window_pixel_to_world(self, mx, my_pos, &ev.wx, &ev.wy);
             ev.wheel_x = (double)e.wheel.x;
             ev.wheel_y = (double)e.wheel.y;
+            my_dispatcher_push(&self->input, &ev);
+            break;
+        }
+
+        case SDL_CONTROLLERDEVICEADDED: {
+            int slot;
+
+            slot = gamepad_open(self, (int)e.cdevice.which);
+            if (slot >= 0) {
+                event_begin(&ev, self, MY_EV_GAMEPAD_ADDED);
+                ev.gamepad = slot;
+                my_dispatcher_push(&self->input, &ev);
+            }
+            break;
+        }
+
+        case SDL_CONTROLLERDEVICEREMOVED: {
+            int slot;
+
+            slot = gamepad_slot_for_id(self, (SDL_JoystickID)e.cdevice.which);
+            if (slot >= 0) {
+                gamepad_close_slot(self, slot);
+                event_begin(&ev, self, MY_EV_GAMEPAD_REMOVED);
+                ev.gamepad = slot;
+                my_dispatcher_push(&self->input, &ev);
+            }
+            break;
+        }
+
+        case SDL_CONTROLLERBUTTONDOWN:
+        case SDL_CONTROLLERBUTTONUP:
+            event_begin(&ev, self,
+                        e.type == SDL_CONTROLLERBUTTONDOWN
+                            ? MY_EV_GAMEPAD_BUTTON_DOWN
+                            : MY_EV_GAMEPAD_BUTTON_UP);
+            ev.gamepad = gamepad_slot_for_id(self, e.cbutton.which);
+            ev.gamepad_button = e.cbutton.button;
+            ev.pressed = e.type == SDL_CONTROLLERBUTTONDOWN;
+            my_dispatcher_push(&self->input, &ev);
+            break;
+
+        case SDL_CONTROLLERAXISMOTION: {
+            double value = (double)e.caxis.value / 32767.0;
+
+            if (value < -1.0) {
+                value = -1.0;
+            }
+            if (value > 1.0) {
+                value = 1.0;
+            }
+            event_begin(&ev, self, MY_EV_GAMEPAD_AXIS);
+            ev.gamepad = gamepad_slot_for_id(self, e.caxis.which);
+            ev.gamepad_axis = e.caxis.axis;
+            ev.gamepad_value = value;
             my_dispatcher_push(&self->input, &ev);
             break;
         }

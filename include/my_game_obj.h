@@ -70,6 +70,7 @@ struct my_game_obj {
     /* ---- 渲染属性 ---- */
     my_render_props render;         /* 纹理/颜色/UV/翻转 */
     int visible;                    /* 0 = 连同子树跳过渲染 */
+    int pickable;                   /* 0 = 不参与命中测试（UI 文字/装饰） */
 
     /* ---- 世界变换缓存（R：脏标记 + 父链递归标脏）---- */
     my_mat2x3 world;
@@ -118,6 +119,8 @@ void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, doub
 void my_game_obj_set_flip(my_game_obj* self, int flip_x, int flip_y);
 void my_game_obj_set_alpha(my_game_obj* self, double alpha);
 void my_game_obj_set_visible(my_game_obj* self, int visible);
+void my_game_obj_set_pickable(my_game_obj* self, int pickable);
+int  my_game_obj_pickable(const my_game_obj* self);
 
 /* 显式标脏（一般不用手动调，setter 会做） */
 void my_game_obj_mark_dirty(my_game_obj* self);

@@ -177,7 +177,8 @@ void my_object_free(my_object* self) {
     if (self == NULL) {
         return;
     }
-    /* 先让派发器忘掉这个对象，避免 focus/hover/pressed 悬垂 */
+    /* 缓存/弱引用都可能还指向这个对象，先统一失效 */
+    my_event_pick_invalidate();
     my_event_target_gone(self);
 
     /* 实例监听器随对象一起释放 */
@@ -245,6 +246,7 @@ int my_object_add_child(my_object* parent, my_object* child) {
         child->parent = NULL;
         return ret;
     }
+    my_event_pick_invalidate();
     return MY_OK;
 }
 
@@ -259,6 +261,7 @@ int my_object_del_child(my_object* child) {
     my_list_del(&child->sibling);
     child->parent = NULL;
 
+    my_event_pick_invalidate();
     my_object_put(child);                 /* R8：树持有的那一个引用在这里放掉 */
     return MY_OK;
 }
@@ -283,6 +286,8 @@ int my_object_activate(my_object* self) {
         self->flags &= ~MY_OBJ_F_INITED;
         return ret;
     }
+    /* init 可能改了尺寸/可见性，拾取缓存不能继续用 */
+    my_event_pick_invalidate();
     return MY_OK;
 }
 

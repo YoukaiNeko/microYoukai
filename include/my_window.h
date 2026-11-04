@@ -22,6 +22,7 @@
 
 #define MY_WINDOW_MAGIC 0x4D59574Eu            /* 'MYWN' */
 #define MY_WINDOW_DEFAULT_VIEW_WIDTH 12.8      /* 米 */
+#define MY_WINDOW_MAX_GAMEPADS 4
 
 typedef struct my_window my_window;
 
@@ -38,6 +39,10 @@ struct my_window {
 
     int fullscreen;
     int close_requested;               /* 只置标志，由引擎决定何时退出 */
+
+    SDL_GameController* gamepads[MY_WINDOW_MAX_GAMEPADS];
+    int gamepad_count;
+    int gamepads_ready;                /* 控制器子系统是否初始化成功 */
 
     my_dispatcher input;               /* 事件队列 + 焦点/悬停/捕获 + 通知链 */
 

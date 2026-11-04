@@ -6,6 +6,7 @@
  * =========================================================================== */
 #include "my_game_obj.h"
 
+#include "my_event.h"
 #include "my_texture.h"
 
 #include <math.h>
@@ -55,6 +56,7 @@ void my_game_obj_mark_dirty(my_game_obj* self) {
     if (!my_game_obj_valid(self)) {
         return;
     }
+    my_event_pick_invalidate();
     self->world_dirty = 1;
 
     for (child = my_object_first_child(&self->base); child != NULL;
@@ -308,6 +310,7 @@ int my_game_obj_init(my_game_obj* self, const my_object_ops* ops, const char* na
     self->render.v1 = 1.0;
     self->render.flags = 0;
     self->visible = 1;
+    self->pickable = 1;
 
     /* 世界矩阵先给单位阵，查询时会按脏标记重算 */
     self->world.a = 1.0;
@@ -369,12 +372,14 @@ void my_game_obj_set_size(my_game_obj* self, double width, double height) {
     if (!my_game_obj_valid(self)) return;
     self->width = width;
     self->height = height;
+    my_event_pick_invalidate();
 }
 
 void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y) {
     if (!my_game_obj_valid(self)) return;
     self->anchor_x = anchor_x;
     self->anchor_y = anchor_y;
+    my_event_pick_invalidate();
 }
 
 /* 纹理是强引用：先 get 新的，再 put 旧的（同一个纹理时也不会提前释放） */
@@ -404,6 +409,7 @@ void my_game_obj_set_color(my_game_obj* self, double r, double g, double b, doub
     self->render.g = g;
     self->render.b = b;
     self->render.a = a;
+    my_event_pick_invalidate();
 }
 
 void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, double v1) {
@@ -433,9 +439,22 @@ void my_game_obj_set_alpha(my_game_obj* self, double alpha) {
     if (alpha < 0.0) alpha = 0.0;
     if (alpha > 1.0) alpha = 1.0;
     self->render.a = alpha;
+    my_event_pick_invalidate();
 }
 
 void my_game_obj_set_visible(my_game_obj* self, int visible) {
     if (!my_game_obj_valid(self)) return;
     self->visible = visible != 0;
+    my_event_pick_invalidate();
+}
+
+void my_game_obj_set_pickable(my_game_obj* self, int pickable) {
+    if (!my_game_obj_valid(self)) return;
+    if (self->pickable == (pickable != 0)) return;
+    self->pickable = pickable != 0;
+    my_event_pick_invalidate();
+}
+
+int my_game_obj_pickable(const my_game_obj* self) {
+    return my_game_obj_valid(self) ? self->pickable : 0;
 }
