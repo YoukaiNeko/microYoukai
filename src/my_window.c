@@ -9,6 +9,8 @@
  * =========================================================================== */
 #include "core/my_window.h"
 
+#include <SDL2/SDL_opengl.h>
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -229,9 +231,41 @@ static int window_default_event(my_object* self, my_event* ev, void* userdata) {
 /* --------------------------------------------------------------------------
  * 构造
  * -------------------------------------------------------------------------- */
+
+/* 尝试创建“窗口 + GL 上下文”。samples > 0 时请求 MSAA。
+ * 返回 1 成功，0 失败；失败时已清理窗口。 */
+static int window_try_create(my_window* self, const char* title,
+                             int pixel_width, int pixel_height, int samples) {
+    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
+
+    self->window = SDL_CreateWindow(title,
+                                    SDL_WINDOWPOS_CENTERED,
+                                    SDL_WINDOWPOS_CENTERED,
+                                    pixel_width, pixel_height, flags);
+    if (self->window == NULL) {
+        return 0;
+    }
+    self->gl = SDL_GL_CreateContext(self->window);
+    if (self->gl == NULL) {
+        SDL_DestroyWindow(self->window);
+        self->window = NULL;
+        return 0;
+    }
+    return 1;
+}
+
 my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
+    static const int sample_attempts[] = { 4, 2, 0 };
     my_window* self;
     double view_height;
+    int i;
+    int created = 0;
+    GLint actual_samples = 0;
 
     if (g_current != NULL) {
         SDL_SetError("my_window: only one window is supported");
@@ -251,27 +285,25 @@ my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
         return NULL;
     }
 
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-
-    self->window = SDL_CreateWindow(title,
-                                    SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                    pixel_width, pixel_height,
-                                    SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
-    if (self->window == NULL) {
+    /* 先请求 4x MSAA，失败依次退到 2x、关闭。老驱动/XP 上不会因此起不来。 */
+    for (i = 0; i < (int)(sizeof(sample_attempts) / sizeof(sample_attempts[0]));
+         i++) {
+        if (window_try_create(self, title, pixel_width, pixel_height,
+                              sample_attempts[i])) {
+            created = 1;
+            break;
+        }
+    }
+    if (!created) {
         free(self);
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         return NULL;
     }
 
-    self->gl = SDL_GL_CreateContext(self->window);
-    if (self->gl == NULL) {
-        SDL_DestroyWindow(self->window);
-        free(self);
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
-        return NULL;
-    }
-    SDL_GL_SetSwapInterval(1);      /* 失败也无所谓（部分驱动/XP 不支持） */
+    /* 以驱动实际给到的样本数为准，而不是请求值。 */
+    glGetIntegerv(GL_SAMPLES, &actual_samples);
+    self->msaa_samples = actual_samples > 0 ? (int)actual_samples : 0;
+    self->vsync = SDL_GL_SetSwapInterval(1) == 0;
 
     self->pixel_width = pixel_width;
     self->pixel_height = pixel_height;
@@ -560,6 +592,14 @@ int my_window_set_fullscreen(my_window* self, int on) {
     SDL_GetWindowSize(self->window, &w, &h);
     refresh_view(self, w, h);
     return MY_OK;
+}
+
+int my_window_msaa_samples(my_window* self) {
+    return my_window_valid(self) ? self->msaa_samples : 0;
+}
+
+int my_window_vsync(my_window* self) {
+    return my_window_valid(self) ? self->vsync : 0;
 }
 
 /* --------------------------------------------------------------------------

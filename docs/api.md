@@ -350,6 +350,11 @@ y' = b*x + d*y + f
 GL 2.0 的入口点由 `SDL_GL_GetProcAddress` 运行期加载，不依赖 GLEW/GLAD。
 Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可能只有软件实现。
 
+窗口创建会依次尝试 **4x / 2x / 关闭 MSAA**，不会因为显卡不支持多重采样而
+启动失败；实际样本数用 `my_window_msaa_samples()` 查询。渲染器每帧启用
+`GL_MULTISAMPLE`。垂直同步成功时 `my_window_vsync()` 返回 1，`my_game`
+默认不再额外 `SDL_Delay(16)`，避免 vsync + sleep 叠加把帧率压到约 30Hz。
+
 ---
 
 ## 3. 头文件与模块
@@ -747,6 +752,8 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 | `my_window_make_current(self)` | `int` | 绑定 GL 上下文；渲染器会自动调 |
 | `my_window_present(self)` | `void` | 交换缓冲 |
 | `my_window_set_fullscreen(self, on)` | `int` | 全屏切换；独占失败时回退桌面全屏，成功后刷新视口 |
+| `my_window_msaa_samples(self)` | `int` | 驱动实际给出的 MSAA 样本数；`0` = 未启用 |
+| `my_window_vsync(self)` | `int` | `SDL_GL_SetSwapInterval(1)` 是否成功 |
 
 推荐的每帧顺序：
 
@@ -1050,7 +1057,7 @@ my_renderer_end(r);
 | `my_game_draw(self)` | `int` | 只更新 UI + 渲染，不泵事件/不 present |
 | `my_game_quit` / `my_game_should_close` | `void` / `int` | 请求/查询关闭 |
 | `my_game_frame_count/dt/elapsed` | `unsigned long`/`double` | 帧数、上一帧 dt、总时间 |
-| `my_game_set_frame_delay(self, ms)` | `void` | 默认 16ms；0 = 不限制 |
+| `my_game_set_frame_delay(self, ms)` | `void` | 有 vsync 时默认 0，否则 16；0 = 不限制 |
 
 **自动行为**：`my_input_begin_frame`、`my_window_pump`、`my_camera_update`、
 `my_ui_update`、相机 pass、UI pass、present 都由 my_game 完成。因此业务 update
@@ -2378,7 +2385,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 |---|---|
 | `my_object.h` | `my_object_new` `my_object_init` `my_object_get` `my_object_put` `my_object_destroy` `my_object_free` `my_object_valid` `my_object_add_child` `my_object_del_child` `my_object_activate` `my_object_first_child` `my_object_next_sibling` `my_object_child_count` `my_object_set_name` `my_object_name` `my_object_parent` `my_object_set_private` `my_object_private` `my_object_flush` `my_object_render` |
 | `my_game_obj.h` | `my_game_obj_new` `my_game_obj_init` `my_game_obj_valid` `my_game_obj_ops` `my_game_obj_set_position` `my_game_obj_set_z` `my_game_obj_set_rotation` `my_game_obj_set_scale` `my_game_obj_set_size` `my_game_obj_set_anchor` `my_game_obj_set_texture` `my_game_obj_texture` `my_game_obj_set_color` `my_game_obj_set_uv` `my_game_obj_set_flip` `my_game_obj_set_alpha` `my_game_obj_set_visible` `my_game_obj_set_pickable` `my_game_obj_pickable` `my_game_obj_mark_dirty` `my_game_obj_world_matrix` `my_game_obj_world_x` `my_game_obj_world_y` `my_game_obj_world_z` `my_game_obj_world_rotation` `my_game_obj_world_scale` `my_game_obj_world_to_local` `my_game_obj_contains` `my_game_obj_parent` `my_game_obj_first_child` `my_game_obj_next_sibling` `my_game_obj_add_child` |
-| `my_window.h` | `my_window_new` `my_window_destroy` `my_window_valid` `my_window_pump` `my_window_dispatcher` `my_window_should_close` `my_window_request_close` `my_window_make_current` `my_window_present` `my_window_set_fullscreen` `my_window_set_view_width` `my_window_ppm` `my_window_view_height` `my_window_pixel_to_world` `my_window_world_to_pixel` `my_window_sdl` |
+| `my_window.h` | `my_window_new` `my_window_destroy` `my_window_valid` `my_window_pump` `my_window_dispatcher` `my_window_should_close` `my_window_request_close` `my_window_make_current` `my_window_present` `my_window_set_fullscreen` `my_window_msaa_samples` `my_window_vsync` `my_window_set_view_width` `my_window_ppm` `my_window_view_height` `my_window_pixel_to_world` `my_window_world_to_pixel` `my_window_sdl` |
 | `my_scene.h` | `my_scene_new` `my_scene_destroy` `my_scene_valid` `my_scene_get` `my_scene_put` `my_scene_dispatcher` `my_scene_dispatch` |
 | `my_camera.h` | `my_camera_new` `my_camera_destroy` `my_camera_valid` `my_camera_get` `my_camera_put` `my_camera_set_position` `my_camera_set_rotation` `my_camera_set_view_height` `my_camera_view_height` `my_camera_zoom_by` `my_camera_set_clear_color` `my_camera_view_matrix` `my_camera_world_to_view` `my_camera_view_to_world` `my_camera_world_x` `my_camera_world_y` `my_camera_world_rotation` `my_camera_follow` `my_camera_clear_follow` `my_camera_set_follow_offset` `my_camera_set_deadzone` `my_camera_set_bounds` `my_camera_clear_bounds` `my_camera_update` |
 | `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_begin_camera` `my_renderer_end_camera` `my_renderer_draw_scene` `my_renderer_draw_camera` `my_renderer_draw_ui` `my_renderer_screenshot` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |

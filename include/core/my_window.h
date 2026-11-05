@@ -39,6 +39,8 @@ struct my_window {
 
     int fullscreen;
     int close_requested;               /* 只置标志，由引擎决定何时退出 */
+    int msaa_samples;                  /* 实际 MSAA 样本数；0 = 未启用 */
+    int vsync;                         /* SDL_GL_SetSwapInterval(1) 是否成功 */
 
     SDL_GameController* gamepads[MY_WINDOW_MAX_GAMEPADS];
     int gamepad_count;
@@ -89,6 +91,10 @@ void my_window_present(my_window* self);
 
 /* 全屏切换；成功返回 MY_OK */
 int my_window_set_fullscreen(my_window* self, int on);
+
+/* 实际 MSAA 样本数（0 = 关闭）和垂直同步是否成功开启 */
+int my_window_msaa_samples(my_window* self);
+int my_window_vsync(my_window* self);
 
 /* ==========================================================================
  * 视口与坐标换算

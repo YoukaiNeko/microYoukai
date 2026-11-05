@@ -34,6 +34,8 @@
   业务只写 update 回调和场景内容；
 - **渲染辅助**：`my_renderer_screenshot` 存 PNG；`my_camera_view_draw_grid`
   / `draw_axes` 画米制网格和坐标轴；
+- **平滑显示**：窗口优先请求 4x MSAA（失败回退 2x/关闭），启用 vsync 时不再
+  叠加固定 sleep，避免 60Hz 被拖到约 30Hz；
 - **设置菜单 Demo**：像素 UI 的第二层模态菜单，包含滑块、开关、关闭、
   ESC/背景关闭，实际控制移动速度、玩家缩放和网格显示；
 - **自动测试**：`--autotest` 用合成事件覆盖点击、拖动、按键、手柄、捕获、

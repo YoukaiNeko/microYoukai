@@ -111,6 +111,9 @@ my_input + while (...) { ... }`，业务侧不再接触主循环、viewport、�
 窗口是单例，所以一个进程只能有一个 `my_game`。需要完全自定义这些对象时，
 继续用底层 API（见 [api.md](api.md)）即可。
 
+窗口创建会自动尝试 4x / 2x MSAA；vsync 成功时 `my_game` 的默认帧间隔是 0，
+而不是再叠加 16ms sleep。`my_window_msaa_samples()` / `my_window_vsync()` 可查。
+
 ---
 
 ## 3. 主循环顺序
@@ -132,7 +135,7 @@ renderer_end
 before_present 回调      截图等（此时后缓冲仍然有效）
 present
 frame_count++
-帧率限制                 my_game_set_frame_delay，默认 16ms
+帧率限制                 my_game_set_frame_delay，有 vsync 时为 0，否则 16ms
 ```
 
 关键点：

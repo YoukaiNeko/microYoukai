@@ -84,13 +84,16 @@ my_game* my_game_new(const char* title, int pixel_width, int pixel_height) {
         return NULL;
     }
     self->magic = MY_GAME_MAGIC;
-    self->frame_delay_ms = MY_GAME_DEFAULT_FRAME_DELAY;
 
     self->window = my_window_new(title, pixel_width, pixel_height);
     if (self->window == NULL) {
         my_game_free(self);
         return NULL;
     }
+    /* 有 vsync 时不要再叠固定 sleep，否则会从 60Hz 掉到约 30Hz。 */
+    self->frame_delay_ms = my_window_vsync(self->window)
+                               ? 0
+                               : MY_GAME_DEFAULT_FRAME_DELAY;
     self->renderer = my_renderer_new(self->window);
     if (self->renderer == NULL) {
         my_game_free(self);

@@ -38,7 +38,7 @@
 #include "game/my_ui.h"
 
 #define MY_GAME_MAGIC 0x4D59474Du /* 'MYGM' */
-#define MY_GAME_DEFAULT_FRAME_DELAY 16 /* 毫秒；0 = 不限制 */
+#define MY_GAME_DEFAULT_FRAME_DELAY 16 /* 无 vsync 时的回退帧间隔（毫秒） */
 
 typedef struct my_game my_game;
 
@@ -112,7 +112,8 @@ unsigned long my_game_frame_count(const my_game* self);
 double my_game_dt(const my_game* self);
 double my_game_elapsed(const my_game* self);
 
-/* 每帧末尾 SDL_Delay 的毫秒数；默认 16，0 = 不限制。 */
+/* 每帧末尾 SDL_Delay 的毫秒数；默认有 vsync 时为 0，无 vsync 时为 16。
+ * 0 = 不限制。 */
 void my_game_set_frame_delay(my_game* self, int milliseconds);
 
 #endif /* MICRO_YOUKAI_MY_GAME_H */

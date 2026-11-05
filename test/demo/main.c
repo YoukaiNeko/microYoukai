@@ -1254,6 +1254,9 @@ static int run_demo(int frames, const char* shot_path, const char* texture_path,
     printf("  view   : %.2f x %.2f m (ppm %.2f)\n",
            scene->window->base.width, scene->window->base.height,
            my_window_ppm(scene->window));
+    printf("  MSAA   : %d samples, vsync %s\n",
+           my_window_msaa_samples(scene->window),
+           my_window_vsync(scene->window) ? "on" : "off");
     printf("--- controls ---\n");
     printf("  W A S D / arrow keys : move the checker square\n");
     printf("  left stick           : move (gamepad; Y resets)\n");

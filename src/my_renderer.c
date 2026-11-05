@@ -412,6 +412,7 @@ int my_renderer_begin(my_renderer* self, int clear) {
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_MULTISAMPLE);       /* 有 MSAA 缓冲时平滑几何边缘 */
 
     self->gl.UseProgram(self->program);
     self->gl.Uniform1i(self->u_tex, 0);
