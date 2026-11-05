@@ -419,6 +419,83 @@ void my_camera_view_visible_rect(my_camera_view* self, double* x0, double* y0,
 }
 
 /* --------------------------------------------------------------------------
+ * 网格 / 坐标轴
+ * -------------------------------------------------------------------------- */
+void my_camera_view_draw_grid(my_camera_view* self, my_renderer* renderer,
+                              double spacing, double r, double g, double b,
+                              double a) {
+    double x0;
+    double y0;
+    double x1;
+    double y1;
+    double step;
+    double lines[1024];
+    int count = 0;
+    int max_count = (int)(sizeof(lines) / sizeof(lines[0]));
+    double x;
+    double y;
+
+    if (!my_camera_view_valid(self) || renderer == NULL) {
+        return;
+    }
+    my_camera_view_visible_rect(self, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0) {
+        return;
+    }
+
+    step = spacing > 0.0 ? spacing : 1.0;
+    while ((x1 - x0) / step > 48.0 || (y1 - y0) / step > 48.0) {
+        step *= 2.0;
+    }
+
+    for (x = floor(x0 / step) * step; x <= x1 && count + 4 <= max_count;
+         x += step) {
+        lines[count++] = x;
+        lines[count++] = y0;
+        lines[count++] = x;
+        lines[count++] = y1;
+    }
+    for (y = floor(y0 / step) * step; y <= y1 && count + 4 <= max_count;
+         y += step) {
+        lines[count++] = x0;
+        lines[count++] = y;
+        lines[count++] = x1;
+        lines[count++] = y;
+    }
+    if (count > 0) {
+        my_renderer_draw_lines(renderer, lines, count / 2, r, g, b, a);
+    }
+}
+
+void my_camera_view_draw_axes(my_camera_view* self, my_renderer* renderer) {
+    double x0;
+    double y0;
+    double x1;
+    double y1;
+    double axis[4];
+
+    if (!my_camera_view_valid(self) || renderer == NULL) {
+        return;
+    }
+    my_camera_view_visible_rect(self, &x0, &y0, &x1, &y1);
+
+    if (y0 <= 0.0 && y1 >= 0.0) {
+        axis[0] = x0;
+        axis[1] = 0.0;
+        axis[2] = x1;
+        axis[3] = 0.0;
+        my_renderer_draw_lines(renderer, axis, 2, 0.80, 0.25, 0.25, 1.0);
+    }
+    if (x0 <= 0.0 && x1 >= 0.0) {
+        axis[0] = 0.0;
+        axis[1] = y0;
+        axis[2] = 0.0;
+        axis[3] = y1;
+        my_renderer_draw_lines(renderer, axis, 2, 0.25, 0.75, 0.35, 1.0);
+    }
+}
+
+/* --------------------------------------------------------------------------
  * 事件：屏幕坐标已经由窗口换算成像素，这里转成世界坐标再进 scene
  * -------------------------------------------------------------------------- */
 static void forward_to_scene(my_camera_view* view, my_event* ev, int type,

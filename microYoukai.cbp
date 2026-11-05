@@ -9,7 +9,7 @@
 		<Option compiler="gcc" />
 		<Build>
 			<Target title="Debug">
-				<Option output="bin/Debug/microYoukai" prefix_auto="1" extension_auto="1" />
+				<Option output="test/demo/bin/Debug/microYoukai" prefix_auto="1" extension_auto="1" />
 				<Option object_output="obj/Debug/" />
 				<Option type="1" />
 				<Option compiler="gcc" />
@@ -18,7 +18,7 @@
 				</Compiler>
 			</Target>
 			<Target title="Release">
-				<Option output="bin/Release/microYoukai" prefix_auto="1" extension_auto="1" />
+				<Option output="test/demo/bin/Release/microYoukai" prefix_auto="1" extension_auto="1" />
 				<Option object_output="obj/Release/" />
 				<Option type="0" />
 				<Option compiler="gcc" />
@@ -53,6 +53,7 @@
 		<Unit filename="include/core/my_scene.h" />
 		<Unit filename="include/core/my_camera.h" />
 		<Unit filename="include/game/my_camera_view.h" />
+		<Unit filename="include/game/my_game.h" />
 		<Unit filename="test/demo/main.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -66,6 +67,9 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_camera_view.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_game.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Extensions>

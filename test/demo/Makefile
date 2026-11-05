@@ -6,8 +6,8 @@
 #
 # Targets
 #   make             build Debug and Release demos
-#   make debug       build ../../bin/Debug/microYoukai[.exe]
-#   make release     build ../../bin/Release/microYoukai[.exe]
+#   make debug       build bin/Debug/microYoukai[.exe]
+#   make release     build bin/Release/microYoukai[.exe]
 #   make run         build and run the Debug demo
 #   make clean       remove this subproject's objects and demo binaries
 #
@@ -37,7 +37,7 @@ SRC    := main.c
 OBJDIR := obj
 INCDIR := $(ROOT)/include
 LIBDIR := $(ROOT)/lib
-BINDIR := $(ROOT)/bin
+BINDIR := $(CURDIR)/bin
 
 CC ?= cc
 LD := $(CC)

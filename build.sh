@@ -11,7 +11,7 @@
 #   ./build.sh release       Release static library
 #   ./build.sh demo          Debug demo (links the static library)
 #   ./build.sh demo-all      Debug and Release demos
-#   ./build.sh clean         remove obj/, lib/, bin/, test/demo/obj
+#   ./build.sh clean         remove obj/, lib/, test/demo build output
 #   ./build.sh install       install library + headers (default /usr/local)
 #
 # Extra arguments are forwarded, e.g.  ./build.sh demo-release -j4

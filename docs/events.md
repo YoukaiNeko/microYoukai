@@ -242,7 +242,7 @@ int hit  = my_input_pressed(in, "jump");
 ## 9. 自动测试
 
 ```bat
-bin\Debug\microYoukai.exe --autotest
+test\demo\bin\Debug\microYoukai.exe --autotest
 ```
 
 用 `SDL_PushEvent` 注入鼠标/键盘/手柄事件，覆盖：

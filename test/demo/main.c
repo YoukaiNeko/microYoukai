@@ -2,6 +2,7 @@
  * test/demo/main.c —— 演示程序入口（静态库的消费者）
  *
  * 默认：交互 demo（移动方块、按钮、滑块、输入映射、事件冒泡）。
+ * 窗口/渲染器/scene/camera/UI/输入和主循环由库的 my_game 负责。
  * --selftest：库加载冒烟测试（SDL2 / image / ttf / mixer / OpenGL / gettext）。
  * --autotest：用合成事件跑一遍点击/拖动/按键，不需要人操作。
  *
@@ -9,7 +10,7 @@
  *   microYoukai.exe                 一直运行，ESC / 关窗口退出
  *   microYoukai.exe --frames 300    跑指定帧数后自动退出（脚本/截图用）
  *   microYoukai.exe --frames 600    指定帧数
- *   microYoukai.exe --shot out.png  第一帧存成 PNG（调试用）
+ *   microYoukai.exe --shot out.png  第二帧存成 PNG（调试用）
  *   microYoukai.exe --texture a.png 用指定图片代替内置棋盘纹理
  *   microYoukai.exe --settings      启动时直接打开设置菜单
  *   microYoukai.exe --autotest      自动交互测试（不点鼠标）
@@ -330,10 +331,10 @@ static int run_selftest(void) {
 typedef struct demo_scene demo_scene;
 
 struct demo_scene {
+    my_game* game;
     my_window* window;
     my_renderer* renderer;
     my_input* input;
-    my_notifier* input_node;
 
     /* 虚拟世界与窗口分离：world 不在 window 场景树里 */
     my_scene* world;
@@ -373,6 +374,7 @@ struct demo_scene {
     double move_speed;
 
     unsigned int player_clicks;
+    const char* shot_path;
 };
 
 /* 64x64 棋盘 + 左上角红块：同时验证纹理方向、UV 子矩形、翻转 */
@@ -412,92 +414,37 @@ static my_texture* make_demo_texture(void) {
     return texture;
 }
 
-/* 米制网格 + 坐标轴：只画当前相机可见的范围，避免缩放后线条爆炸 */
-static void draw_grid(my_renderer* renderer, my_camera_view* view) {
-    double x0;
-    double y0;
-    double x1;
-    double y1;
-    double step = 1.0;
-    double lines[1024];
-    double axes[4];
-    int count = 0;
-    int max_count = (int)(sizeof(lines) / sizeof(lines[0]));
-    double x;
-    double y;
+/* 米制网格 + 坐标轴：由库的 camera_view 工具绘制，只覆盖当前可见范围 */
+static void demo_draw_grid(my_camera_view* view, my_renderer* renderer) {
+    my_camera_view_draw_grid(view, renderer, 1.0, 0.18, 0.20, 0.24, 1.0);
+    my_camera_view_draw_axes(view, renderer);
+}
 
-    my_camera_view_visible_rect(view, &x0, &y0, &x1, &y1);
-    if (x1 <= x0 || y1 <= y0) {
-        return;
-    }
-    while ((x1 - x0) / step > 48.0 || (y1 - y0) / step > 48.0) {
-        step *= 2.0;
-    }
+/* my_game 的 world pass：在 scene 子对象之前画背景网格 */
+static void demo_world_draw(my_game* game, my_renderer* renderer, void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
 
-    for (x = floor(x0 / step) * step; x <= x1 && count + 4 <= max_count;
-         x += step) {
-        lines[count++] = x;
-        lines[count++] = y0;
-        lines[count++] = x;
-        lines[count++] = y1;
-    }
-    for (y = floor(y0 / step) * step; y <= y1 && count + 4 <= max_count;
-         y += step) {
-        lines[count++] = x0;
-        lines[count++] = y;
-        lines[count++] = x1;
-        lines[count++] = y;
-    }
-    /* count 是 double 的个数，顶点数 = count / 2 */
-    my_renderer_draw_lines(renderer, lines, count / 2, 0.18, 0.20, 0.24, 1.0);
-
-    /* 世界坐标轴（0,0）；只在可见范围里画，避免把相机外的线送进 GPU */
-    if (y0 <= 0.0 && y1 >= 0.0) {
-        axes[0] = x0; axes[1] = 0.0;
-        axes[2] = x1; axes[3] = 0.0;
-        my_renderer_draw_lines(renderer, axes, 2, 0.80, 0.25, 0.25, 1.0);
-    }
-    if (x0 <= 0.0 && x1 >= 0.0) {
-        axes[0] = 0.0; axes[1] = y0;
-        axes[2] = 0.0; axes[3] = y1;
-        my_renderer_draw_lines(renderer, axes, 2, 0.25, 0.75, 0.35, 1.0);
+    (void)game;
+    if (scene != NULL && scene->show_grid && scene->camera_view != NULL) {
+        demo_draw_grid(scene->camera_view, renderer);
     }
 }
 
-/* 把当前后缓冲存成 PNG（GL 原点在左下，需要按行翻转） */
-static int save_screenshot(const char* path, int width, int height) {
-    unsigned char* pixels;
-    SDL_Surface* surface;
-    int ok;
-    int y;
+/* my_game 在 present 之前回调：只有正常跑 demo 时才需要截图 */
+static void demo_before_present(my_game* game, my_renderer* renderer,
+                                void* userdata) {
+    demo_scene* scene = (demo_scene*)userdata;
 
-    pixels = (unsigned char*)malloc((size_t)width * (size_t)height * 3u);
-    if (pixels == NULL) {
-        return -1;
+    if (scene == NULL || scene->shot_path == NULL ||
+        my_game_frame_count(game) != 1) {
+        return;
     }
-
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
-
-    surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 24,
-                                             SDL_PIXELFORMAT_RGB24);
-    if (surface == NULL) {
-        free(pixels);
-        return -1;
+    if (my_renderer_screenshot(renderer, scene->shot_path) == MY_OK) {
+        printf("[demo] screenshot: %s\n", scene->shot_path);
+    } else {
+        printf("[demo] screenshot failed: %s\n", SDL_GetError());
     }
-
-    SDL_LockSurface(surface);
-    for (y = 0; y < height; y++) {
-        memcpy((unsigned char*)surface->pixels + (size_t)y * surface->pitch,
-               pixels + (size_t)(height - 1 - y) * (size_t)width * 3u,
-               (size_t)width * 3u);
-    }
-    SDL_UnlockSurface(surface);
-
-    ok = IMG_SavePNG(surface, path);
-    SDL_FreeSurface(surface);
-    free(pixels);
-    return ok == 0 ? 0 : -1;
+    scene->shot_path = NULL;
 }
 
 /* 玩家方块：实例监听器（不是派生类型）演示 */
@@ -557,29 +504,16 @@ static void demo_free(demo_scene* scene) {
     if (scene == NULL) {
         return;
     }
-    if (scene->input_node != NULL) {
-        my_input_detach(scene->input_node);
-        scene->input_node = NULL;
-    }
 
-    /* camera_view 强引用 camera/scene：先放掉 demo 自己那一份，
-     * 最后销毁 view，让它把最后两个引用放掉。 */
-    my_camera_clear_follow(scene->camera);
-    if (scene->world != NULL) {
-        my_scene_destroy(scene->world);
-        scene->world = NULL;
+    /* my_game 拥有 window/renderer/scene/camera/UI/input；这里只解绑回调。 */
+    if (scene->game != NULL) {
+        my_game_set_update(scene->game, NULL, NULL);
+        my_game_set_world_draw(scene->game, NULL, NULL);
+        my_game_set_before_present(scene->game, NULL, NULL);
     }
     if (scene->camera != NULL) {
-        my_camera_destroy(scene->camera);
-        scene->camera = NULL;
+        my_camera_clear_follow(scene->camera);
     }
-    if (scene->camera_view != NULL) {
-        my_camera_view_destroy(scene->camera_view);
-        scene->camera_view = NULL;
-    }
-
-    my_input_free(scene->input);
-    my_renderer_free(scene->renderer);
     free(scene);
 }
 
@@ -884,7 +818,7 @@ static int demo_key_events(my_object* self, my_event* ev, void* userdata) {
     return MY_EV_CONTINUE;
 }
 
-static demo_scene* demo_create(my_window* window, const char* texture_path) {
+static demo_scene* demo_create(my_game* game, const char* texture_path) {
     static const double colors[3][3] = {
         { 0.85, 0.25, 0.25 },
         { 0.30, 0.75, 0.35 },
@@ -894,35 +828,25 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
     my_texture* texture;
     int i;
 
+    if (!my_game_valid(game)) {
+        return NULL;
+    }
     scene = (demo_scene*)calloc(1, sizeof(*scene));
     if (scene == NULL) {
         return NULL;
     }
     scene->show_grid = 1;
     scene->move_speed = 4.5;
-    scene->window = window;
-    scene->renderer = my_renderer_new(window);
-    if (scene->renderer == NULL) {
-        free(scene);
-        return NULL;
-    }
+    scene->game = game;
+    scene->window = my_game_window(game);
+    scene->renderer = my_game_renderer(game);
+    scene->world = my_game_scene(game);
+    scene->camera = my_game_camera(game);
+    scene->camera_view = my_game_view(game);
+    scene->input = my_game_input(game);
+    scene->ui = my_game_ui(game);
 
-    scene->world = my_scene_new(window, "demo.world");
-    scene->camera = my_camera_new("demo.camera");
-    if (scene->world == NULL || scene->camera == NULL) {
-        demo_free(scene);
-        return NULL;
-    }
-    my_camera_set_position(scene->camera, DEMO_WORLD_W * 0.5,
-                           DEMO_WORLD_H * 0.5);
-    my_camera_set_view_height(scene->camera, DEMO_WORLD_H);
-    my_camera_set_clear_color(scene->camera, 0.07, 0.08, 0.10, 1.0);
-
-    scene->input = my_input_new();
-    if (scene->input == NULL) {
-        demo_free(scene);
-        return NULL;
-    }
+    /* 输入动作仍然由业务定义；game 只负责把 my_input 挂到窗口事件链。 */
     my_input_bind_key_pair(scene->input, "move_x", SDLK_a, SDLK_d);
     my_input_bind_key_pair(scene->input, "move_x", SDLK_LEFT, SDLK_RIGHT);
     my_input_bind_key_pair(scene->input, "move_y", SDLK_s, SDLK_w);
@@ -939,7 +863,6 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
                                SDL_CONTROLLER_AXIS_LEFTY, 1);
     my_input_bind_gamepad_button(scene->input, "reset",
                                  SDL_CONTROLLER_BUTTON_Y);
-    scene->input_node = my_input_attach(scene->input, my_window_dispatcher(window));
 
     texture = texture_path != NULL ? my_texture_load(texture_path) : make_demo_texture();
     if (texture == NULL) {
@@ -1017,18 +940,12 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
             printf("[demo] no usable font; UI text disabled (%s)\n", SDL_GetError());
         }
 
-        scene->ui = my_ui_new(window);
-        if (scene->ui == NULL) {
-            printf("[demo] UI root creation failed: %s\n", SDL_GetError());
+        if (scene->ui == NULL || scene->camera_view == NULL) {
+            printf("[demo] game UI/camera view missing: %s\n", SDL_GetError());
+            demo_free(scene);
+            return NULL;
         } else {
-            /* 相机显示区域是 UI 控件，默认全屏；z=-1000，永远在 HUD 下面 */
-            scene->camera_view = my_camera_view_new_fullscreen(
-                scene->ui, scene->camera, scene->world);
-            if (scene->camera_view == NULL) {
-                printf("[demo] camera view creation failed: %s\n", SDL_GetError());
-                demo_free(scene);
-                return NULL;
-            }
+            /* 相机显示区域由 my_game 创建；这里只挂滚轮监听。 */
             (void)my_object_listen(&scene->camera_view->base.base.base,
                                    MY_EV_MASK(MY_EV_WHEEL), 20,
                                    demo_camera_wheel, scene);
@@ -1074,15 +991,16 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
             my_ui_update(scene->ui);
         }
 
-        /* 设置菜单：独立的第二层 my_ui，z=2000，默认隐藏 */
+        /* 设置菜单：my_game 拥有的第二层 my_ui，z=2000，默认隐藏 */
         if (font != NULL) {
-            scene->settings_ui = my_ui_new(window);
+            scene->settings_ui = my_game_create_ui(scene->game);
         }
         if (scene->settings_ui != NULL) {
             my_game_obj_set_z(&scene->settings_ui->base, 2000.0);
             scene->settings_backdrop = my_ui_panel_new(
                 scene->settings_ui, 0.0, 0.0,
-                (double)window->pixel_width, (double)window->pixel_height,
+                (double)scene->window->pixel_width,
+                (double)scene->window->pixel_height,
                 0.02, 0.02, 0.03, 0.68);
             if (scene->settings_backdrop != NULL) {
                 my_game_obj_set_pickable(&scene->settings_backdrop->base.base, 1);
@@ -1163,7 +1081,7 @@ static demo_scene* demo_create(my_window* window, const char* texture_path) {
         }
 
         if (scene->settings_ui != NULL) {
-            (void)my_object_listen(&window->base.base,
+            (void)my_object_listen(&scene->window->base.base,
                                    MY_EV_MASK(MY_EV_KEY_DOWN), 1000,
                                    demo_key_events, scene);
         }
@@ -1191,6 +1109,9 @@ static void demo_update(demo_scene* scene, double dt) {
     }
 
     demo_layout_world(scene);
+    if (scene->settings_open) {
+        demo_settings_layout(scene);
+    }
 
     if (my_input_pressed(scene->input, "reset")) {
         demo_reset(scene);
@@ -1271,42 +1192,24 @@ static void demo_update(demo_scene* scene, double dt) {
         my_game_obj_set_position(scene->player, px, py);
     }
 
-    /* 玩家先动，相机后跟；没有跟随/边界时这步是空操作 */
-    my_camera_update(scene->camera, dt);
+    /* 相机跟随由 my_game 在 update 回调之后统一调用 my_camera_update。 */
 }
 
+/* 自动测试/截图用的手动绘制：业务布局由 demo 负责，其余交给 game。 */
 static void demo_draw(demo_scene* scene) {
-    my_renderer* renderer = scene->renderer;
-
+    if (scene == NULL) {
+        return;
+    }
     demo_layout_world(scene);
     if (scene->settings_open) {
         demo_settings_layout(scene);
     }
-    my_ui_update(scene->ui);
-    my_ui_update(scene->settings_ui);
+    (void)my_game_draw(scene->game);
+}
 
-    if (my_renderer_begin(renderer, 1) != MY_OK) {
-        return;
-    }
-
-    /* 相机 pass：世界画在 camera_view 的像素矩形里 */
-    if (scene->camera_view != NULL &&
-        my_camera_view_begin_render(scene->camera_view, renderer, 1) == MY_OK) {
-        if (scene->show_grid) {
-            draw_grid(renderer, scene->camera_view);
-        }
-        my_camera_view_draw_scene(scene->camera_view, renderer);
-        my_camera_view_end_render(scene->camera_view, renderer);
-    }
-
-    /* UI pass：永远最后画，盖在相机区域上面 */
-    if (scene->ui != NULL) {
-        my_renderer_draw_ui(renderer, (my_game_obj*)scene->ui);
-    }
-    if (scene->settings_ui != NULL) {
-        my_renderer_draw_ui(renderer, (my_game_obj*)scene->settings_ui);
-    }
-    my_renderer_end(renderer);
+static void demo_game_update(my_game* game, double dt, void* userdata) {
+    (void)game;
+    demo_update((demo_scene*)userdata, dt);
 }
 
 static void show_fatal(const char* title, const char* detail) {
@@ -1319,33 +1222,38 @@ static void show_fatal(const char* title, const char* detail) {
 
 static int run_demo(int frames, const char* shot_path, const char* texture_path,
                     int start_settings) {
-    my_window* self;
+    my_game* game;
     demo_scene* scene;
-    Uint32 last;
-    int frame = 0;
+    int rc;
 
-    self = my_window_new("microYoukai - WASD move | C follow | Z camera | Settings | ESC quit",
-                         WIN_PIXEL_W, WIN_PIXEL_H);
-    if (self == NULL) {
+    game = my_game_new("microYoukai - WASD move | C follow | Z camera | Settings | ESC quit",
+                       WIN_PIXEL_W, WIN_PIXEL_H);
+    if (game == NULL) {
         show_fatal("窗口创建失败（可能缺少显卡驱动）", SDL_GetError());
         return 1;
     }
 
-    scene = demo_create(self, texture_path);
+    scene = demo_create(game, texture_path);
     if (scene == NULL) {
         show_fatal("初始化失败", SDL_GetError());
-        my_window_destroy(self);
+        my_game_free(game);
         return 1;
     }
     if (start_settings) {
         demo_settings_show(scene, 1);
     }
 
+    my_game_set_update(game, demo_game_update, scene);
+    my_game_set_world_draw(game, demo_world_draw, scene);
+    scene->shot_path = shot_path;
+    my_game_set_before_present(game, demo_before_present, scene);
+
     printf("=== microYoukai interactive demo ===\n");
     printf("  GL     : %s\n", my_renderer_gl_version(scene->renderer));
     printf("  device : %s\n", my_renderer_gl_renderer(scene->renderer));
     printf("  view   : %.2f x %.2f m (ppm %.2f)\n",
-           self->base.width, self->base.height, my_window_ppm(self));
+           scene->window->base.width, scene->window->base.height,
+           my_window_ppm(scene->window));
     printf("--- controls ---\n");
     printf("  W A S D / arrow keys : move the checker square\n");
     printf("  left stick           : move (gamepad; Y resets)\n");
@@ -1358,50 +1266,17 @@ static int run_demo(int frames, const char* shot_path, const char* texture_path,
     printf("  R / Y : reset        ESC : close settings / quit\n");
     printf("----------------\n");
 
-    last = SDL_GetTicks();
-    while (!my_window_should_close(self)) {
-        Uint32 now;
-        double dt;
+    rc = my_game_run_frames(game, frames);
 
-        my_input_begin_frame(scene->input);
-        my_window_pump(self);
-
-        now = SDL_GetTicks();
-        dt = (double)(now - last) / 1000.0;
-        last = now;
-        if (dt > 0.1) {
-            dt = 0.1;
-        }
-        demo_update(scene, dt);
-
-        demo_draw(scene);
-
-        if (shot_path != NULL && frame == 1) {
-            if (save_screenshot(shot_path, self->pixel_width, self->pixel_height) == 0) {
-                printf("[demo] screenshot: %s\n", shot_path);
-            } else {
-                printf("[demo] screenshot failed: %s\n", SDL_GetError());
-            }
-        }
-
-        my_window_present(self);
-        SDL_Delay(16);
-
-        frame++;
-        if (frames != 0 && frame >= frames) {
-            break;
-        }
-    }
-
-    printf("[demo] frames=%d, objects=%d, draw calls=%d\n",
-           frame, my_renderer_object_count(scene->renderer),
+    printf("[demo] frames=%lu, objects=%d, draw calls=%d\n",
+           my_game_frame_count(game), my_renderer_object_count(scene->renderer),
            my_renderer_draw_calls(scene->renderer));
     printf("[demo] player clicks=%u, slider=%.2f\n",
            scene->player_clicks, my_slider_value(scene->slider));
 
     demo_free(scene);
-    my_window_destroy(self);
-    return 0;
+    my_game_free(game);
+    return rc == MY_OK ? 0 : 1;
 }
 
 /* ==========================================================================
@@ -1573,6 +1448,7 @@ static int drag_ui_slider(my_window* self, my_ui_slider* slider, double value) {
 }
 
 static int run_autotest(void) {
+    my_game* game;
     my_window* self;
     demo_scene* scene;
     my_dispatcher* dispatcher;
@@ -1585,17 +1461,19 @@ static int run_autotest(void) {
     unsigned int clicks_before;
     int ok = 1;
 
-    self = my_window_new("microYoukai - autotest", WIN_PIXEL_W, WIN_PIXEL_H);
-    if (self == NULL) {
+    game = my_game_new("microYoukai - autotest", WIN_PIXEL_W, WIN_PIXEL_H);
+    if (game == NULL) {
         printf("[autotest] window failed: %s\n", SDL_GetError());
         return 1;
     }
-    scene = demo_create(self, NULL);
+    self = my_game_window(game);
+    scene = demo_create(game, NULL);
     if (scene == NULL) {
         printf("[autotest] scene failed: %s\n", SDL_GetError());
-        my_window_destroy(self);
+        my_game_free(game);
         return 1;
     }
+    my_game_set_world_draw(game, demo_world_draw, scene);
     dispatcher = my_window_dispatcher(self);
     world_dispatcher = my_scene_dispatcher(scene->world);
     printf("=== autotest ===\n");
@@ -1936,8 +1814,7 @@ static int run_autotest(void) {
             auto_check(scene->camera_view->pw == (double)self->pixel_width &&
                        scene->camera_view->ph == (double)self->pixel_height,
                        "fullscreen camera view covers the whole window");
-            (void)save_screenshot("obj/fullscreen.png",
-                                  self->pixel_width, self->pixel_height);
+            (void)my_renderer_screenshot(scene->renderer, "obj/fullscreen.png");
             ok &= click_ui_button(self, scene->settings_fullscreen) == 0;
             auto_check(scene->fullscreen_on == 0 &&
                        (SDL_GetWindowFlags(self->window) & SDL_WINDOW_FULLSCREEN) == 0,
@@ -1948,7 +1825,7 @@ static int run_autotest(void) {
         my_window_pump(self);
         auto_check(scene->settings_open == 0 &&
                    my_window_should_close(self) == 0,
-                   "ESC closes settings, not the app");
+                   "ESC closes settings, not the game");
 
         ok &= click_ui_button(self, scene->ui_settings) == 0;
         auto_check(scene->settings_open == 1, "settings menu reopens");
@@ -2062,8 +1939,7 @@ static int run_autotest(void) {
         my_camera_set_rotation(scene->camera, 25.0);
         my_ui_update(scene->ui);
         demo_draw(scene);
-        (void)save_screenshot("obj/camera-rotated.png",
-                              self->pixel_width, self->pixel_height);
+        (void)my_renderer_screenshot(scene->renderer, "obj/camera-rotated.png");
 
         demo_camera_reset(scene);
         my_ui_update(scene->ui);
@@ -2102,6 +1978,22 @@ static int run_autotest(void) {
         my_ui_update(scene->ui);
     }
 
+    /* 6j-2. my_game 主循环：update 之后自动跑相机跟随 */
+    {
+        demo_camera_reset(scene);
+        my_camera_set_position(scene->camera, 0.0, 0.0);
+        my_camera_follow(scene->camera, scene->player, 0.0);
+        auto_check(my_game_step(game) == MY_OK, "my_game_step renders one frame");
+        auto_check(fabs(my_camera_world_x(scene->camera) -
+                        my_game_obj_world_x(scene->player)) < 0.01 &&
+                   fabs(my_camera_world_y(scene->camera) -
+                        my_game_obj_world_y(scene->player)) < 0.01,
+                   "my_game auto-updates camera follow");
+        my_camera_clear_follow(scene->camera);
+        demo_camera_reset(scene);
+        my_ui_update(scene->ui);
+    }
+
     /* 6k. 多机位：同一 scene，两个 view 各用各的矩形/相机 */
     {
         my_camera* camera2 = my_camera_new("camera2");
@@ -2134,7 +2026,7 @@ static int run_autotest(void) {
                 if (my_camera_view_begin_render(scene->camera_view,
                                                 scene->renderer, 1) == MY_OK) {
                     if (scene->show_grid) {
-                        draw_grid(scene->renderer, scene->camera_view);
+                        demo_draw_grid(scene->camera_view, scene->renderer);
                     }
                     (void)my_camera_view_draw_scene(scene->camera_view,
                                                    scene->renderer);
@@ -2144,7 +2036,7 @@ static int run_autotest(void) {
                 if (my_camera_view_begin_render(view2, scene->renderer, 1) ==
                     MY_OK) {
                     if (scene->show_grid) {
-                        draw_grid(scene->renderer, view2);
+                        demo_draw_grid(view2, scene->renderer);
                     }
                     (void)my_camera_view_draw_scene(view2, scene->renderer);
                     my_camera_view_end_render(view2, scene->renderer);
@@ -2152,8 +2044,8 @@ static int run_autotest(void) {
                 (void)my_renderer_draw_ui(scene->renderer,
                                           (my_game_obj*)scene->ui);
                 my_renderer_end(scene->renderer);
-                (void)save_screenshot("obj/camera-split.png",
-                                      self->pixel_width, self->pixel_height);
+                (void)my_renderer_screenshot(scene->renderer,
+                                             "obj/camera-split.png");
             }
             my_camera_view_destroy(view2);
         }
@@ -2177,19 +2069,20 @@ static int run_autotest(void) {
 
     /* 8. 渲染一帧并存图 */
     demo_draw(scene);
-    auto_check(save_screenshot("obj/autotest.png", self->pixel_width,
-                               self->pixel_height) == 0,
+    auto_check(my_renderer_screenshot(scene->renderer, "obj/autotest.png") == MY_OK,
                "autotest screenshot saved");
 
     /* 9. ESC 退出 */
     ok &= push_key(self, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
     my_window_pump(self);
     auto_check(my_window_should_close(self) == 1, "ESC requests close");
+    auto_check(my_game_mainloop(game) == MY_OK,
+               "my_game_mainloop returns after close");
     auto_check(my_dispatcher_dropped(dispatcher) == 0, "no events dropped");
     (void)ok;
 
     demo_free(scene);
-    my_window_destroy(self);
+    my_game_free(game);
 
     printf("=== autotest: %s (%d failure%s) ===\n",
            auto_fail == 0 ? "PASS" : "FAIL",

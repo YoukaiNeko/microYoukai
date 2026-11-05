@@ -13,6 +13,7 @@
 #include "core/my_texture.h"
 
 #include <SDL2/SDL_opengl.h>
+#include <SDL2/SDL_image.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -773,6 +774,77 @@ int my_renderer_draw_tree(my_renderer* self, my_game_obj* root) {
 
 int my_renderer_draw_children(my_renderer* self, my_game_obj* root) {
     return draw_subtree(self, root, 0);
+}
+
+/* --------------------------------------------------------------------------
+ * 截图
+ * -------------------------------------------------------------------------- */
+int my_renderer_screenshot(my_renderer* self, const char* path) {
+    unsigned char* pixels;
+    SDL_Surface* surface;
+    size_t row_bytes;
+    int width;
+    int height;
+    int y;
+    int saved;
+
+    if (self == NULL || !my_window_valid(self->window) || path == NULL) {
+        return MY_EINVAL;
+    }
+    width = self->window->pixel_width;
+    height = self->window->pixel_height;
+    if (width <= 0 || height <= 0) {
+        return MY_EINVAL;
+    }
+    if (my_window_make_current(self->window) != MY_OK) {
+        return MY_EINVAL;
+    }
+
+    row_bytes = (size_t)width * 3u;
+    pixels = (unsigned char*)malloc(row_bytes * (size_t)height);
+    if (pixels == NULL) {
+        SDL_SetError("my_renderer_screenshot: out of memory");
+        return MY_ENOMEM;
+    }
+
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    while (glGetError() != GL_NO_ERROR) {
+        /* 清掉之前 pass 可能留下的错误，避免误判本次读取失败。 */
+    }
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+
+    if (glGetError() != GL_NO_ERROR) {
+        SDL_SetError("my_renderer_screenshot: glReadPixels failed");
+        free(pixels);
+        return MY_EINVAL;
+    }
+
+    surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 24,
+                                             SDL_PIXELFORMAT_RGB24);
+    if (surface == NULL) {
+        free(pixels);
+        return MY_EINVAL;
+    }
+    if (SDL_LockSurface(surface) != 0) {
+        SDL_FreeSurface(surface);
+        free(pixels);
+        return MY_EINVAL;
+    }
+
+    /* OpenGL 原点在左下，SDL 表面原点在左上，按行翻转。 */
+    for (y = 0; y < height; y++) {
+        memcpy((unsigned char*)surface->pixels + (size_t)y * surface->pitch,
+               pixels + (size_t)(height - 1 - y) * row_bytes,
+               row_bytes);
+    }
+    SDL_UnlockSurface(surface);
+
+    saved = IMG_SavePNG(surface, path);
+    SDL_FreeSurface(surface);
+    free(pixels);
+    return saved == 0 ? MY_OK : MY_EINVAL;
 }
 
 /* --------------------------------------------------------------------------

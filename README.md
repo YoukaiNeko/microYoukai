@@ -29,6 +29,11 @@
 - **场景与相机**：`my_scene` 独立于窗口的虚拟世界；`my_camera` 正交机位
   （中心/旋转/可见高度、跟随、死区、中心边界）；`my_camera_view` 是像素
   矩形 UI 控件，支持一个世界多机位、分屏/画中画，UI 固定屏幕空间；
+- **应用运行时**：`my_game` 自动创建窗口/渲染器/scene/camera/UI/input，
+  跑主循环（事件、dt、相机跟随、UI 布局、相机 pass、UI pass、present），
+  业务只写 update 回调和场景内容；
+- **渲染辅助**：`my_renderer_screenshot` 存 PNG；`my_camera_view_draw_grid`
+  / `draw_axes` 画米制网格和坐标轴；
 - **设置菜单 Demo**：像素 UI 的第二层模态菜单，包含滑块、开关、关闭、
   ESC/背景关闭，实际控制移动速度、玩家缩放和网格显示；
 - **自动测试**：`--autotest` 用合成事件覆盖点击、拖动、按键、手柄、捕获、
@@ -41,7 +46,7 @@
 |---|---|---|
 | [`microYoukai.h`](include/microYoukai.h) | `core.h` + `game.h` | 普通游戏/工具，一次引入全部 |
 | [`core.h`](include/core.h) | 对象、几何、窗口、渲染、场景/相机、纹理、字体/文字、事件、输入 | 只依赖底层，不引入控件/UI |
-| [`game.h`](include/game.h) | `my_button`、`my_slider`、`my_ui`、`my_camera_view` | 玩法/UI 层（会自动带进 core） |
+| [`game.h`](include/game.h) | `my_button`、`my_slider`、`my_ui`、`my_camera_view`、`my_game` | 玩法/UI 层（会自动带进 core） |
 
 ```c
 #include "microYoukai.h"   /* 全部 */
@@ -50,6 +55,71 @@
 ```
 
 `microYoukai.h` 是品牌名，刻意保留 CamelCase；其余类型/函数仍是 `my_*` 小写。
+
+## 最小程序
+
+`my_game` 把窗口、渲染器、场景、相机、UI、输入和主循环一次创建好：
+
+```c
+#include "microYoukai.h"
+
+#include <stdio.h>
+
+static void update(my_game* game, double dt, void* userdata)
+{
+    my_game_obj* player = (my_game_obj*)userdata;
+    double x = my_game_obj_world_x(player);
+    double y = my_game_obj_world_y(player);
+
+    x += my_input_axis(my_game_input(game), "move_x") * 4.0 * dt;
+    y += my_input_axis(my_game_input(game), "move_y") * 4.0 * dt;
+    my_game_obj_set_position(player, x, y);
+}
+
+int main(int argc, char* argv[])
+{
+    my_game* game;
+    my_game_obj* player;
+
+    (void)argc;
+    (void)argv;
+
+    game = my_game_new("hello microYoukai", 800, 600);
+    if (game == NULL) {
+        fprintf(stderr, "game: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    player = my_game_obj_new("player", 1.2, 1.2);
+    if (player == NULL ||
+        my_game_obj_add_child((my_game_obj*)my_game_scene(game), player) != MY_OK) {
+        if (player != NULL) {
+            my_object_destroy(&player->base);
+        }
+        my_game_free(game);
+        return 1;
+    }
+    my_game_obj_set_position(player, 6.4, 4.8);
+    my_game_obj_set_color(player, 0.90, 0.40, 0.20, 1.0);
+
+    my_input_bind_key_pair(my_game_input(game), "move_x", SDLK_a, SDLK_d);
+    my_input_bind_key_pair(my_game_input(game), "move_y", SDLK_s, SDLK_w);
+
+    /* 跟随是相机功能；my_game 每帧在 update 之后自动调用 my_camera_update。 */
+    my_camera_follow(my_game_camera(game), player, 6.0);
+    my_camera_set_deadzone(my_game_camera(game), 1.5, 1.0);
+
+    my_game_set_update(game, update, player);
+
+    /* mainloop 是 my_game 的方法，不需要全局默认实例。 */
+    int rc = my_game_mainloop(game);
+    my_game_free(game);
+    return rc == MY_OK ? 0 : 1;
+}
+```
+
+完整的生命周期、回调顺序、额外 UI 和手动步进见
+[docs/game.md](docs/game.md)。需要完全控制渲染/多机位时再用下面的底层 API。
 
 ## 构建
 
@@ -70,7 +140,7 @@ REM 只构建静态库
 .\win32sdk\MinGW\bin\mingw32-make.exe all
 REM 构建 Debug 库 + demo
 .\win32sdk\MinGW\bin\mingw32-make.exe demo
-bin\Debug\microYoukai.exe
+test\demo\bin\Debug\microYoukai.exe
 ```
 
 POSIX：
@@ -79,7 +149,7 @@ POSIX：
 ./configure
 make                 # 只构建静态库
 make demo            # 构建库 + Debug demo
-./bin/Debug/microYoukai
+./test/demo/bin/Debug/microYoukai
 ```
 
 其他目标：
@@ -89,18 +159,18 @@ make demo            # 构建库 + Debug demo
 | `make` / `make all` | 构建 Debug/Release 静态库 |
 | `make debug` | `lib/Debug/libmicroYoukai.a` |
 | `make release` | `lib/Release/libmicroYoukai.a` |
-| `make demo` | 构建 Debug 静态库 + `bin/Debug/microYoukai` |
+| `make demo` | 构建 Debug 静态库 + `test/demo/bin/Debug/microYoukai` |
 | `make demo-release` | Release 库 + Release demo |
 | `make demo-all` | 两种配置的 demo |
 | `make autotest` | 构建 Debug demo 并跑合成事件测试 |
 | `make selftest` | 构建 Debug demo 并跑 SDL/GL 冒烟测试 |
-| `make clean` | 删除 `obj/`、`lib/`、`bin/`、`test/demo/obj/` |
+| `make clean` | 删除 `obj/`、`lib/`、`test/demo/obj/`、`test/demo/bin/` |
 | `make rebuild` | clean + 静态库 |
 | `make help` | 列出目标 |
 
 `build.bat` / `build.sh` 不带参数时构建静态库 + 两种配置的 demo。
-Windows 上 demo 构建后会把运行期 DLL 复制到 `bin/Debug` / `bin/Release`，
-可原地运行。
+Windows 上 demo 构建后会把运行期 DLL 复制到 `test/demo/bin/Debug` /
+`test/demo/bin/Release`，可原地运行。
 
 ### 作为静态库使用
 
@@ -122,13 +192,13 @@ Windows 上 demo 构建后会把运行期 DLL 复制到 `bin/Debug` / `bin/Relea
 ## 运行
 
 ```bat
-bin\Debug\microYoukai.exe                  :: 一直运行，ESC / 关窗口退出
-bin\Debug\microYoukai.exe --frames 300     :: 跑 300 帧后退出
-bin\Debug\microYoukai.exe --shot out.png   :: 第二帧存 PNG
-bin\Debug\microYoukai.exe --texture a.png  :: 用指定图片替换内置棋盘纹理
-bin\Debug\microYoukai.exe --settings       :: 启动时直接打开设置菜单
-bin\Debug\microYoukai.exe --autotest       :: 自动交互测试
-bin\Debug\microYoukai.exe --selftest       :: SDL/GL/图片/字体/音频加载自检
+test\demo\bin\Debug\microYoukai.exe                  :: 一直运行，ESC / 关窗口退出
+test\demo\bin\Debug\microYoukai.exe --frames 300     :: 跑 300 帧后退出
+test\demo\bin\Debug\microYoukai.exe --shot out.png   :: 第二帧存 PNG
+test\demo\bin\Debug\microYoukai.exe --texture a.png  :: 用指定图片替换内置棋盘纹理
+test\demo\bin\Debug\microYoukai.exe --settings       :: 启动时直接打开设置菜单
+test\demo\bin\Debug\microYoukai.exe --autotest       :: 自动交互测试
+test\demo\bin\Debug\microYoukai.exe --selftest       :: SDL/GL/图片/字体/音频加载自检
 ```
 
 Demo 操作：
@@ -160,14 +230,14 @@ microYoukai/
 │   ├── core.h        底层 API 入口
 │   ├── game.h        玩法层 API 入口
 │   ├── core/         my_object / 窗口 / 渲染 / 场景 / 相机 / 事件 / 输入 ...
-│   └── game/         世界控件 / 像素 UI / my_camera_view
+│   └── game/         世界控件 / 像素 UI / my_camera_view / my_game
 ├── src/              引擎实现（编译进静态库，不含 main）
 ├── test/demo/        独立 demo 子项目：main.c + Makefile + README
-├── docs/             api.md / camera.md / my_object.md / events.md
+│   └── bin/          demo 可执行文件与运行期 DLL（按 Debug/Release 分目录）
+├── docs/             game.md / api.md / camera.md / my_object.md / events.md
 ├── win32sdk/         内置 MinGW 与 SDL2/SDL2_image/ttf/mixer/gettext
 ├── obj/              引擎中间文件（按 Debug/Release 分目录）
 ├── lib/              静态库 libmicroYoukai.a（按 Debug/Release 分目录）
-├── bin/              demo 可执行文件与运行期 DLL
 ├── Makefile          跨平台静态库/demo 构建
 ├── configure         POSIX 构建配置
 └── build.bat/.sh     进入目录并调用 make 的包装脚本
@@ -177,16 +247,18 @@ microYoukai/
 
 | 文档 | 内容 |
 |---|---|
+| [docs/game.md](docs/game.md) | **高层运行时**：`my_game` 默认对象、主循环、回调、相机跟随、额外 UI、手动步进 |
 | [docs/api.md](docs/api.md) | **用户 API 手册**：所有公开函数、所有权、捕获/冒泡、拾取缓存、手柄、屏幕文字、像素 UI、完整示例、FAQ |
 | [docs/camera.md](docs/camera.md) | **场景与相机**：`my_scene` / `my_camera` / `my_camera_view`、多机位、分屏/画中画、UI 与世界分离、坐标换算 |
 | [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机、与 Linux 内核的对照 |
 | [docs/events.md](docs/events.md) | 事件/输入的分层、派发规则、通知链、自动测试覆盖 |
 | [test/demo/README.md](test/demo/README.md) | demo 子项目的构建、链接方式和操作说明 |
 
-## 最小代码
+## 底层写法（不用 my_game 时）
 
-> 仅示意，省略了全部错误处理；完整可构建版在
+> 仅示意，省略了部分错误处理；完整可构建版在
 > [`test/demo/main.c`](test/demo/main.c)，它链接静态库而不是重复编译引擎。
+> 想少写样板代码时优先看 [docs/game.md](docs/game.md) 的 `my_game` 写法。
 
 ```c
 #include "microYoukai.h"

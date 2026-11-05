@@ -67,6 +67,10 @@ void my_renderer_draw_object(my_renderer* self, my_game_obj* obj);
 void my_renderer_draw_lines(my_renderer* self, const double* points, int count,
                             double r, double g, double b, double a);
 
+/* 把当前后缓冲保存为 PNG（窗口像素尺寸）。要在 present 之前调用，
+ * 失败返回负 errno（原因在 SDL_GetError()）。 */
+int my_renderer_screenshot(my_renderer* self, const char* path);
+
 /* 统计与信息 */
 int my_renderer_object_count(const my_renderer* self);
 int my_renderer_draw_calls(const my_renderer* self);

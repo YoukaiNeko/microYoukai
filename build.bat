@@ -11,7 +11,7 @@ rem    build.bat debug          Debug static library
 rem    build.bat release        Release static library
 rem    build.bat demo           Debug demo (links the static library)
 rem    build.bat demo-all       Debug and Release demos
-rem    build.bat clean          remove obj\, lib\, bin\, test/demo\obj
+rem    build.bat clean          remove obj\, lib\, test\demo\obj, test\demo\bin
 rem    build.bat help           list make targets
 rem
 rem  Extra arguments are forwarded to make, e.g.  build.bat demo-release -j4

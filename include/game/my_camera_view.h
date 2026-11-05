@@ -85,6 +85,13 @@ void my_camera_view_world_to_pixel(my_camera_view* self, double wx, double wy,
 void my_camera_view_visible_rect(my_camera_view* self, double* x0, double* y0,
                                  double* x1, double* y1);
 
+/* 在相机 pass 内画米制网格/坐标轴（必须在 begin_render 之后调用）。
+ * spacing 会自动倍增，保证可见范围不超过约 48 条线。 */
+void my_camera_view_draw_grid(my_camera_view* self, my_renderer* renderer,
+                              double spacing, double r, double g, double b,
+                              double a);
+void my_camera_view_draw_axes(my_camera_view* self, my_renderer* renderer);
+
 /* 渲染便捷包装；也可以直接用 renderer 的 begin_camera/draw_scene/end_camera */
 int my_camera_view_begin_render(my_camera_view* self, my_renderer* renderer,
                                 int clear);

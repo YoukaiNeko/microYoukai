@@ -13,7 +13,7 @@ From the repository root:
 
 ```bat
 win32sdk\MinGW\bin\mingw32-make.exe demo
-bin\Debug\microYoukai.exe
+test\demo\bin\Debug\microYoukai.exe
 ```
 
 or build both configurations:
@@ -30,23 +30,27 @@ win32sdk\MinGW\bin\mingw32-make.exe -C test\demo debug
 
 The demo Makefile rebuilds the parent library first (incrementally), then
 compiles `main.c` and links it against the archive and the SDL2 libraries.
-On Windows it also stages the runtime DLLs next to the executable.
+The executable and its runtime DLLs stay inside this subproject:
+`test/demo/bin/Debug` and `test/demo/bin/Release`.
 
 POSIX:
 
 ```sh
 make demo
-./bin/Debug/microYoukai
+./test/demo/bin/Debug/microYoukai
 ```
 
 ## What it demonstrates
 
+- `my_game` as the high-level runtime: default window/renderer/scene/camera/UI,
+  input, main loop, automatic camera follow update and automatic cleanup;
 - `my_scene` as a separate virtual world;
 - `my_camera` + `my_camera_view` with a full-screen camera, follow, zoom,
   rotation, dead zone and center bounds;
 - a second `my_camera_view` (picture-in-picture) sharing the same scene;
 - `my_ui` HUD and modal settings menu;
 - world controls (`my_button`, `my_slider`), input mapping and event capture;
+- `my_camera_view_draw_grid` / `draw_axes` and `my_renderer_screenshot`;
 - `--autotest` / `--selftest`.
 
 ## Controls

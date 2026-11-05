@@ -8,7 +8,8 @@
 >
 > 本文只讲**怎么用**。对象模型的设计理由见 [my_object.md](my_object.md)，
 > 事件系统的分层与派发细节见 [events.md](events.md)，
-> 场景/相机的完整架构与多机位示例见 [camera.md](camera.md)。
+> 场景/相机的完整架构与多机位示例见 [camera.md](camera.md)，
+> 想少写主循环/窗口/默认对象样板代码见 [game.md](game.md) 的 `my_game`。
 
 ---
 
@@ -35,6 +36,10 @@
 ---
 
 ## 1. 快速开始
+
+> 大多数项目不需要手写下面的窗口/渲染/主循环。`my_game` 已封装默认对象和
+> 每帧顺序，完整示例见 [game.md](game.md)。本节保留底层流程，便于理解或完全
+> 自定义渲染。
 
 ### 1.1 最小程序
 
@@ -150,7 +155,7 @@ REM 静态库
 .\win32sdk\MinGW\bin\mingw32-make.exe all
 REM 库 + 可运行 demo
 .\win32sdk\MinGW\bin\mingw32-make.exe demo
-bin\Debug\microYoukai.exe
+test\demo\bin\Debug\microYoukai.exe
 ```
 
 POSIX：
@@ -159,14 +164,14 @@ POSIX：
 ./configure
 make                 # 静态库
 make demo            # 库 + Debug demo
-./bin/Debug/microYoukai
+./test/demo/bin/Debug/microYoukai
 ```
 
 当前仓库的结构是：
 
 ```text
 src/*.c                 -> lib/<cfg>/libmicroYoukai.a
-test/demo/main.c        -> bin/<cfg>/microYoukai[.exe]
+test/demo/main.c        -> test/demo/bin/<cfg>/microYoukai[.exe]
 ```
 
 `src/` 不再包含 `main.c`。可运行的程序在 `test/demo`，它只 include
@@ -183,7 +188,7 @@ test/demo/main.c        -> bin/<cfg>/microYoukai[.exe]
 - `make demo` / `make demo-release`：构建对应配置的库和 demo；
 - `make autotest` / `make selftest`：构建 Debug demo 并运行；
 - Windows 的运行时 DLL 由 `test/demo/Makefile` 复制到
-  `bin/Debug` / `bin/Release`，可原地运行。
+  `test/demo/bin/Debug` / `test/demo/bin/Release`，可原地运行。
 
 链接自己的程序时，公开头文件在 `include/`，静态库在 `lib/<cfg>/`。
 把 `-lmicroYoukai` 放在 SDL 库前面：
@@ -376,6 +381,7 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 | [`game/my_ui_button.h`](../include/game/my_ui_button.h) | `my_ui_button` | 像素按钮 |
 | [`game/my_ui_slider.h`](../include/game/my_ui_slider.h) | `my_ui_slider` | 像素滑块 |
 | [`game/my_camera_view.h`](../include/game/my_camera_view.h) | `my_camera_view` | 相机在屏幕上的像素矩形（UI 控件） |
+| [`game/my_game.h`](../include/game/my_game.h) | `my_game` | 高层运行时：默认窗口/场景/相机/UI + 主循环 |
 
 ### 3.3 统一入口
 
@@ -412,6 +418,8 @@ my_camera ──→ my_game_obj
 my_ui ──→ my_game_obj
 my_ui_label / my_ui_button / my_ui_slider ──→ my_ui / my_text
 my_camera_view ──→ my_ui / my_camera / my_scene
+my_game ──→ my_window / my_renderer / my_scene / my_camera / my_ui /
+           my_camera_view / my_input
 my_button ──→ my_game_obj
 my_slider ──→ my_game_obj
 ```
@@ -765,6 +773,9 @@ SDL_Delay(16);                  /* 6. 约 60fps；或用自己的计时器 */
 如果暂时不用场景/相机，也可以用旧的 `my_renderer_draw_children(win)` 画窗口树；
 但世界对象和 UI 会混在一起，没有多机位。
 
+> 上面的顺序就是 `my_game_step()` 内部做的事。用 `my_game` 时不需要自己写这个
+> 循环，也不需要手动调用 `my_camera_update`；见 [game.md](game.md)。
+
 `my_window_pump` 会一次性抽干 SDL 队列，然后统一 `flush` 派发。队列容量
 `MY_DISPATCH_QUEUE_MAX`（64）；一次泵入超过 64 个事件时会丢最旧的，
 `my_dispatcher_dropped()` 可以查丢弃计数。
@@ -917,8 +928,9 @@ my_renderer_draw_lines(renderer, lines, 4, 0.8, 0.2, 0.2, 1.0);
 - 必须在 `begin` 和 `end` 之间调用；
 - 会计入 `draw_calls`，但不计入 `objects`。
 
-注意别把“double 的个数”当顶点数传进来。Demo 里网格曾经踩过这个坑：
-数组里存了 `N` 个坐标分量，实际顶点数是 `N / 2`。
+注意别把“double 的个数”当顶点数传进来：数组里存了 `N` 个坐标分量时，
+实际顶点数是 `N / 2`。`my_camera_view_draw_grid()` 已经封装了这个换算，
+自己画线时仍需注意。
 
 ### 7.4 查询
 
@@ -928,8 +940,10 @@ my_renderer_draw_lines(renderer, lines, 4, 0.8, 0.2, 0.2, 1.0);
 | `my_renderer_draw_calls(self)` | `int` | 本帧 draw call 数（含 `draw_lines`） |
 | `my_renderer_gl_version(self)` | `const char*` | `GL_VERSION` 字符串 |
 | `my_renderer_gl_renderer(self)` | `const char*` | `GL_RENDERER` 字符串 |
+| `my_renderer_screenshot(self, path)` | `int` | 把当前后缓冲保存为 PNG（窗口像素尺寸）；要在 present 之前调用 |
 
 统计从最近一次 `my_renderer_begin` 开始累计；`free` 后不要再用。
+截图失败返回负 errno，原因在 `SDL_GetError()`。
 
 ### 7.5 相机 pass 与多机位
 
@@ -1010,10 +1024,37 @@ my_renderer_end(r);
 | `my_camera_view_pixel_to_world(self, px, py, &wx, &wy)` | `void` | 像素 → 世界 |
 | `my_camera_view_world_to_pixel(self, wx, wy, &px, &py)` | `void` | 世界 → 像素 |
 | `my_camera_view_visible_rect(...)` | `void` | 可见世界 AABB |
+| `my_camera_view_draw_grid(self, renderer, spacing, red, green, blue, alpha)` | `void` | 相机 pass 内画米制网格（自动限制线数） |
+| `my_camera_view_draw_axes(self, r)` | `void` | 相机 pass 内画世界 X/Y 轴 |
 | `my_camera_view_begin_render/draw_scene/end_render` | `int`/`void` | 相机 pass |
 | `my_camera_view_draw(self, renderer)` | `int` | begin + draw scene + end |
 
 完整示例、分屏、生命周期和常见坑见 [camera.md](camera.md)。
+
+### 7.7 my_game 速查
+
+`my_game` 是高层便利层，封装默认对象和主循环；完整说明见 [game.md](game.md)。
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `my_game_new(title, w, h)` | `my_game*` | 创建窗口/渲染器/scene/camera/UI/input/view |
+| `my_game_free(self)` | `void` | 按顺序释放 my_game 拥有的一切 |
+| `my_game_window/renderer/scene/camera/input/ui/view` | 对应类型 | 访问默认对象 |
+| `my_game_create_ui(self)` | `my_ui*` | 额外 UI 根（设置菜单）；my_game 拥有并自动绘制 |
+| `my_game_set_update(self, fn, user)` | `void` | 每帧业务更新（事件后、相机更新前） |
+| `my_game_set_world_draw(self, fn, user)` | `void` | 相机 pass 内、scene 之前的背景绘制 |
+| `my_game_set_before_present(self, fn, user)` | `void` | present 前回调（截图） |
+| `my_game_mainloop(self)` | `int` | 跑主循环直到关闭（`my_game` 的方法） |
+| `my_game_run_frames(self, n)` | `int` | 跑 n 帧；`n <= 0` 无限 |
+| `my_game_step(self)` | `int` | 手动跑一帧 |
+| `my_game_draw(self)` | `int` | 只更新 UI + 渲染，不泵事件/不 present |
+| `my_game_quit` / `my_game_should_close` | `void` / `int` | 请求/查询关闭 |
+| `my_game_frame_count/dt/elapsed` | `unsigned long`/`double` | 帧数、上一帧 dt、总时间 |
+| `my_game_set_frame_delay(self, ms)` | `void` | 默认 16ms；0 = 不限制 |
+
+**自动行为**：`my_input_begin_frame`、`my_window_pump`、`my_camera_update`、
+`my_ui_update`、相机 pass、UI pass、present 都由 my_game 完成。因此业务 update
+里**不要**再重复调用 `my_camera_update`。
 
 ---
 
@@ -1720,7 +1761,7 @@ top  = (window_pixel_h - h) * ay + y
 | `my_ui_widget_set_rect(self, x, y, w, h)` | `void` | 改控件矩形并立即刷新 |
 | `my_ui_widget_set_anchor(self, ax, ay)` | `void` | 改控件锚点并立即刷新 |
 | `my_ui_widget_refresh(self)` | `void` | 手动重新布局 |
-| `my_ui_widget_apply(self, pixel_w, pixel_h)` | `int` | 内部：按显式像素尺寸布局 |
+| `my_ui_widget_gamely(self, pixel_w, pixel_h)` | `int` | 内部：按显式像素尺寸布局 |
 
 所有控件都派生自 `my_ui_widget`，它的第一个成员是 `my_game_obj base`，
 所以可以直接使用 `my_game_obj_set_z()` / `my_game_obj_set_pickable()` 等，
@@ -2299,7 +2340,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_dispatcher_dispatch_now` | 跳过队列立即派发；不要在事件回调里递归使用 |
 | `my_event_target_gone` | 对象销毁时由 `my_object_free` 调用，清派发器弱引用 |
 | `my_event_pick_invalidate` | 场景/变换变化时让拾取缓存失效；由 setter 和树操作调用 |
-| `my_ui_widget_init` / `apply` / `unlink` | UI 派生控件的挂载、像素布局和链表管理 |
+| `my_ui_widget_init` / `gamely` / `unlink` | UI 派生控件的挂载、像素布局和链表管理 |
 | `my_object_activate` | `add_child` 内部调用；手动调用只影响 `ops->init` 的幂等状态 |
 | `my_object_flush` / `my_object_render` | 回调分发辅助；当前渲染器不依赖它们 |
 | `my_window_make_current` | 渲染器自动调用；手动切上下文时才需要 |
@@ -2340,7 +2381,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_window.h` | `my_window_new` `my_window_destroy` `my_window_valid` `my_window_pump` `my_window_dispatcher` `my_window_should_close` `my_window_request_close` `my_window_make_current` `my_window_present` `my_window_set_fullscreen` `my_window_set_view_width` `my_window_ppm` `my_window_view_height` `my_window_pixel_to_world` `my_window_world_to_pixel` `my_window_sdl` |
 | `my_scene.h` | `my_scene_new` `my_scene_destroy` `my_scene_valid` `my_scene_get` `my_scene_put` `my_scene_dispatcher` `my_scene_dispatch` |
 | `my_camera.h` | `my_camera_new` `my_camera_destroy` `my_camera_valid` `my_camera_get` `my_camera_put` `my_camera_set_position` `my_camera_set_rotation` `my_camera_set_view_height` `my_camera_view_height` `my_camera_zoom_by` `my_camera_set_clear_color` `my_camera_view_matrix` `my_camera_world_to_view` `my_camera_view_to_world` `my_camera_world_x` `my_camera_world_y` `my_camera_world_rotation` `my_camera_follow` `my_camera_clear_follow` `my_camera_set_follow_offset` `my_camera_set_deadzone` `my_camera_set_bounds` `my_camera_clear_bounds` `my_camera_update` |
-| `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_begin_camera` `my_renderer_end_camera` `my_renderer_draw_scene` `my_renderer_draw_camera` `my_renderer_draw_ui` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |
+| `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_begin_camera` `my_renderer_end_camera` `my_renderer_draw_scene` `my_renderer_draw_camera` `my_renderer_draw_ui` `my_renderer_screenshot` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |
 | `my_texture.h` | `my_texture_load` `my_texture_from_surface` `my_texture_get` `my_texture_put` `my_texture_valid` `my_texture_id` `my_texture_width` `my_texture_height` |
 | `my_font.h` | `my_font_load` `my_font_get` `my_font_put` `my_font_valid` `my_font_point_size` `my_font_height` `my_font_ttf` |
 | `my_text.h` | `my_text_new` `my_text_valid` `my_text_set_text` `my_text_set_font` `my_text_set_ppm` `my_text_place_screen` `my_text_string` `my_text_font` `my_text_pixel_width` `my_text_pixel_height` |
@@ -2348,7 +2389,8 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_ui_label.h` | `my_ui_label_new` `my_ui_label_valid` `my_ui_label_set_text` `my_ui_label_set_font` `my_ui_label_set_color` `my_ui_label_string` |
 | `my_ui_button.h` | `my_ui_button_new` `my_ui_button_valid` `my_ui_button_set_color` `my_ui_button_set_text` `my_ui_button_clicks` `my_ui_button_hovered` `my_ui_button_pressed` |
 | `my_ui_slider.h` | `my_ui_slider_new` `my_ui_slider_valid` `my_ui_slider_set_value` `my_ui_slider_value` `my_ui_slider_dragging` `my_ui_slider_set_colors` |
-| `my_camera_view.h` | `my_camera_view_new` `my_camera_view_new_fullscreen` `my_camera_view_destroy` `my_camera_view_valid` `my_camera_view_camera` `my_camera_view_scene` `my_camera_view_set_camera` `my_camera_view_set_scene` `my_camera_view_set_rect` `my_camera_view_set_anchor` `my_camera_view_set_fullscreen` `my_camera_view_refresh` `my_camera_view_pixel_rect` `my_camera_view_pixel_to_world` `my_camera_view_world_to_pixel` `my_camera_view_visible_rect` `my_camera_view_begin_render` `my_camera_view_draw_scene` `my_camera_view_end_render` `my_camera_view_draw` |
+| `my_camera_view.h` | `my_camera_view_new` `my_camera_view_new_fullscreen` `my_camera_view_destroy` `my_camera_view_valid` `my_camera_view_camera` `my_camera_view_scene` `my_camera_view_set_camera` `my_camera_view_set_scene` `my_camera_view_set_rect` `my_camera_view_set_anchor` `my_camera_view_set_fullscreen` `my_camera_view_refresh` `my_camera_view_pixel_rect` `my_camera_view_pixel_to_world` `my_camera_view_world_to_pixel` `my_camera_view_visible_rect` `my_camera_view_draw_grid` `my_camera_view_draw_axes` `my_camera_view_begin_render` `my_camera_view_draw_scene` `my_camera_view_end_render` `my_camera_view_draw` |
+| `my_game.h` | `my_game_new` `my_game_free` `my_game_valid` `my_game_window` `my_game_renderer` `my_game_scene` `my_game_camera` `my_game_input` `my_game_ui` `my_game_view` `my_game_create_ui` `my_game_set_update` `my_game_set_world_draw` `my_game_set_before_present` `my_game_mainloop` `my_game_run_frames` `my_game_step` `my_game_draw` `my_game_quit` `my_game_should_close` `my_game_frame_count` `my_game_dt` `my_game_elapsed` `my_game_set_frame_delay` |
 | `my_event.h` | `my_object_listen` `my_object_listen_capture` `my_object_unlisten` `my_dispatcher_notifier_add` `my_dispatcher_notifier_del` `my_dispatcher_init` `my_dispatcher_free` `my_dispatcher_set_root` `my_dispatcher_push` `my_dispatcher_flush` `my_dispatcher_dispatch_now` `my_dispatcher_focus` `my_dispatcher_hover` `my_dispatcher_pressed` `my_dispatcher_set_focus` `my_dispatcher_clear_hover` `my_dispatcher_clear_pointer` `my_dispatcher_pick` `my_dispatcher_pick_rebuilds` `my_dispatcher_dropped` `my_event_target_gone` |
 | `my_input.h` | `my_input_new` `my_input_free` `my_input_bind_key` `my_input_bind_key_pair` `my_input_bind_mouse` `my_input_bind_gamepad_button` `my_input_bind_gamepad_axis` `my_input_set_deadzone` `my_input_deadzone` `my_input_attach` `my_input_detach` `my_input_begin_frame` `my_input_down` `my_input_pressed` `my_input_released` `my_input_axis` `my_input_action_count` `my_input_action_name` |
 | `my_button.h` | `my_button_new` `my_button_valid` `my_button_set_color` `my_button_clicks` `my_button_hovered` `my_button_pressed` |

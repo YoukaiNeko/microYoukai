@@ -80,6 +80,10 @@ if (my_renderer_begin(r, 1) == MY_OK) {
 my_window_present(win);
 ```
 
+> 用 `my_game` 时这些默认对象和每帧顺序都由库完成，业务只需要
+> `my_camera_follow()` 指定目标；`my_game` 会在 update 之后自动调用
+> `my_camera_update()`。见 [game.md](game.md)。
+
 清理顺序：
 
 ```c
@@ -198,7 +202,8 @@ void my_camera_update(my_camera* self, double dt);
 - `deadzone_w/h` 是中心死区（米）：目标在死区内时相机不动；
 - `bounds_*` 是**相机中心边界**，不是“可见矩形边界”。这样同一台相机被不同
   宽高比的 view 显示时，边界行为一致；
-- 每帧在“玩家移动之后”调用 `my_camera_update`。
+- 每帧在“玩家移动之后”调用 `my_camera_update`。用 `my_game` 时这一步是自动的；
+  在底层循环里才需要自己调。
 
 示例：
 
@@ -208,7 +213,7 @@ my_camera_set_follow_offset(cam, 0.0, 1.0); /* 看向玩家上方一点 */
 my_camera_set_deadzone(cam, 2.0, 1.0);
 my_camera_set_bounds(cam, 0.0, 0.0, 12.8, 9.6);
 
-/* 每帧 */
+/* 每帧（my_game 会自动做；底层循环才需要手写） */
 my_camera_update(cam, dt);
 ```
 
@@ -301,7 +306,16 @@ int  my_camera_view_begin_render(my_camera_view* self, my_renderer* r, int clear
 int  my_camera_view_draw_scene(my_camera_view* self, my_renderer* r);
 void my_camera_view_end_render(my_camera_view* self, my_renderer* r);
 int  my_camera_view_draw(my_camera_view* self, my_renderer* r); /* 便捷版 */
+
+/* 相机 pass 内画背景网格和世界坐标轴 */
+void my_camera_view_draw_grid(my_camera_view* self, my_renderer* r,
+                              double spacing, double red, double green,
+                              double blue, double alpha);
+void my_camera_view_draw_axes(my_camera_view* self, my_renderer* r);
 ```
+
+网格的 `spacing` 会按可见范围自动倍增，避免缩放后线条数量爆炸；两个函数都
+必须在 `begin_render` 之后、`end_render` 之前调用。
 
 也可以直接用核心渲染器：
 

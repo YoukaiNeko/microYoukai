@@ -10,7 +10,7 @@
 #   make demo-all        build both demo configurations
 #   make autotest        build the Debug demo and run its synthetic tests
 #   make selftest        build the Debug demo and run the SDL/GL smoke test
-#   make clean           remove obj/, lib/, bin/, and test/demo build output
+#   make clean           remove obj/, lib/, and test/demo build output
 #   make rebuild         clean, then build the libraries
 #   make install         POSIX only: install the release library + headers
 #   make uninstall       POSIX only: remove them
@@ -29,7 +29,7 @@
 #   obj/<cfg>/       library object files
 #   lib/<cfg>/       libmicroYoukai.a
 #   test/demo/       demo subproject (own Makefile + main.c)
-#   bin/<cfg>/       demo executable and runtime DLLs
+#   test/demo/bin/   demo executable and runtime DLLs (per configuration)
 #
 # Run make from this directory: the layout below is relative to it.
 # build.bat / build.sh change into the project directory for you.
@@ -63,7 +63,8 @@ SRCDIR := src
 INCDIR := include
 OBJDIR := obj
 LIBDIR := lib
-BINDIR := bin
+# Demo binaries belong to the demo subproject, not to the engine build.
+BINDIR := test/demo/bin
 
 # The demo's main() is not part of the engine archive.
 SRCS := $(filter-out $(SRCDIR)/main.c,$(wildcard $(SRCDIR)/*.c))
@@ -225,10 +226,10 @@ demo-all: all
 	$(MAKE) -C test/demo all LIB_READY=1
 
 autotest: demo
-	bin/Debug/$(APP)$(EXE) --autotest
+	$(BINDIR)/Debug/$(APP)$(EXE) --autotest
 
 selftest: demo
-	bin/Debug/$(APP)$(EXE) --selftest
+	$(BINDIR)/Debug/$(APP)$(EXE) --selftest
 
 # -----------------------------------------------------------------------------
 # Clean / rebuild
@@ -274,7 +275,7 @@ help:
 	@echo   demo-all     build both demo configurations
 	@echo   autotest     build the Debug demo and run synthetic tests
 	@echo   selftest     build the Debug demo and run library smoke tests
-	@echo   clean        remove obj/, lib/, bin/, test/demo build output
+	@echo   clean        remove obj/, lib/, and test/demo build output
 	@echo   rebuild      clean followed by all
 	@echo   install      $(INSTALL_HINT)
 	@echo   help         this message
