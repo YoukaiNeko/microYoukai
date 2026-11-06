@@ -1,13 +1,20 @@
 # my_game：高层应用运行时
 
-`my_game` 把每个游戏都会重复写的样板代码收进库：
+> Version: alpha4.0
+> Status: alpha
 
-- 创建窗口、OpenGL 渲染器、`my_scene`、`my_camera`、默认 UI 和全屏相机显示区域；
-- 创建并挂好 `my_input`；
-- 跑主循环：事件泵、输入边沿、dt、相机跟随、UI 布局、相机/UI 绘制、present、帧率限制；
-- 按正确顺序销毁所有对象。
+`my_game` 统一管理以下运行时职责：
 
-业务代码只需要：往 scene 挂对象、绑定输入、写一个 update 回调。
+- 创建窗口、OpenGL 渲染器、根 `my_scene`、`my_camera`、默认 UI 与全屏
+  相机显示区域；
+- 创建并挂接 `my_input`；
+- 维护场景栈：根场景替换、additive/modal 叠加、暂停/恢复与延迟切换；
+- 执行主循环：事件泵、场景 update、dt、相机跟随、UI 布局、场景栈与 UI
+  绘制、present、帧率限制；
+- 按确定顺序销毁全部对象。
+
+业务代码负责创建场景、设置 `my_scene_ops`、绑定输入并实现场景 update。
+场景切换在帧尾统一应用，事件或 update 回调中不会销毁正在使用的场景。
 
 对应头文件：[`include/game/my_game.h`](../include/game/my_game.h)。
 
@@ -99,14 +106,18 @@ my_input + while (...) { ... }`，业务侧不再接触主循环、viewport、�
 |---|---|---|
 | `my_window` | `my_game_window` | 像素窗口 + GL 上下文 |
 | `my_renderer` | `my_game_renderer` | OpenGL 2.0 / GLSL 1.10 |
-| `my_scene` | `my_game_scene` | 虚拟世界根，世界对象挂这里 |
+| `my_scene` | `my_game_scene` | 栈底根场景；`my_game_top_scene` 是栈顶 |
 | `my_camera` | `my_game_camera` | 正交相机；初始中心是默认视口中心，可见高度=窗口高度 |
-| `my_input` | `my_game_input` | 已挂到窗口事件链，直接 bind 即可 |
+| `my_input` | `my_game_input` | 已挂接到窗口事件链，可直接绑定动作 |
 | `my_ui` | `my_game_ui` | 主像素 UI 根节点，默认 `z=1000` |
 | `my_camera_view` | `my_game_view` | 全屏相机显示区域，属于主 UI |
 
 默认世界坐标原点在窗口左下角：800×600 对应 12.8×9.6m，相机中心
-`(6.4, 4.8)`。需要别的取景时直接设置 `my_game_camera(game)`。
+`(6.4, 4.8)`。需要其他取景时，设置 `my_game_camera(game)`。
+
+根场景创建时尚未 `enter`，第一次 `my_game_step()` / `my_game_draw()` 之前会
+自动 enter。这样业务可以在 `my_game_new` 之后给默认根场景设置
+`my_scene_ops`，不会错过 `enter` 回调。
 
 窗口是单例，所以一个进程只能有一个 `my_game`。需要完全自定义这些对象时，
 继续用底层 API（见 [api.md](api.md)）即可。
@@ -124,24 +135,32 @@ my_input + while (...) { ... }`，业务侧不再接触主循环、viewport、�
 my_input_begin_frame
 my_window_pump           事件翻译 + UI/scene 派发
 计算 dt（上限 0.1s）
-update 回调              业务移动、状态、输入读取
+全局 update 回调         可选；业务全局状态
+场景栈 update            底 -> 顶；被 modal 暂停的场景跳过
 my_camera_update         跟随、平滑、死区、边界
 UI 布局                  my_ui_update
 renderer_begin           清屏 + GL 状态
-  camera pass            默认 camera_view + scene
-  world_draw 回调        画网格等背景（在 scene 对象之前）
+  camera pass            camera_view
+  world_draw 回调        画网格等背景（在场景对象之前）
+  场景栈                  底 -> 顶；modal 下层仍然渲染
   UI pass                my_game 拥有的所有 UI 根节点
 renderer_end
 before_present 回调      截图等（此时后缓冲仍然有效）
 present
 frame_count++
+应用场景切换              push/pop/replace 在这里生效
 帧率限制                 my_game_set_frame_delay，有 vsync 时为 0，否则 16ms
 ```
 
 关键点：
 
-- **update 在相机更新之前**，所以玩家移动后相机才跟，避免一帧延迟；
+- **场景 update 在相机更新之前**，所以玩家移动后相机才跟，避免一帧延迟；
+- 场景 update 从栈底到栈顶；遇到 modal 时，它下面的场景暂停（不 update、
+  不收输入），但仍然渲染；
+- 输入从栈顶向下派发，遇到 modal 层停止；additive 层可以消费事件后再传给
+  下层；
 - `my_camera_update` 是自动的，不需要在业务 update 里再调；
+- 场景切换在帧尾应用，回调里不会销毁当前场景；
 - `my_game_draw()` 只做 UI 布局 + 渲染，不泵事件、不更新、不 present；
 - `my_game_run_frames(game, n)` 跑 n 帧；`n <= 0` 表示一直运行；
 - `my_game_mainloop(game)` 等价于 `my_game_run_frames(game, 0)`；
@@ -200,6 +219,73 @@ static void before_present(my_game* game, my_renderer* renderer, void* userdata)
 
 ---
 
+## 4.5 场景栈：菜单、世界、暂停、叠加层
+
+场景自己的生命周期回调放在 `my_scene_ops`，和 `my_object_ops` 分开：
+
+```c
+typedef struct my_scene_ops {
+    void (*enter)(my_scene* self);
+    void (*leave)(my_scene* self);
+    void (*pause)(my_scene* self);
+    void (*resume)(my_scene* self);
+    void (*update)(my_scene* self, double dt);
+} my_scene_ops;
+```
+
+设置：
+
+```c
+static const my_scene_ops world_ops = {
+    world_enter, world_leave, world_pause, world_resume, world_update
+};
+
+my_scene* world = my_scene_new(my_game_window(game), "world");
+my_scene_set_ops(world, &world_ops, state);
+```
+
+切换：
+
+```c
+/* 开始菜单是默认根场景，用游戏世界替换它 */
+my_game_replace_scene(game, world);     /* 成功即接管 world 的引用 */
+
+/* 暂停菜单：MODAL */
+my_scene* pause = my_scene_new(my_game_window(game), "pause");
+my_scene_set_ops(pause, &pause_ops, state);
+my_game_push_scene(game, pause, MY_SCENE_MODE_MODAL);
+
+/* 调试 HUD / 小地图：ADDITIVE */
+my_game_push_scene(game, debug_layer, MY_SCENE_MODE_ADDITIVE);
+
+/* 恢复 */
+my_game_pop_scene(game);
+```
+
+规则：
+
+| 模式 | 下层 update | 下层 render | 下层输入 |
+|---|---|---|---|
+| `ADDITIVE` | 是 | 是 | 是（本层不消费时继续向下） |
+| `MODAL` | 否（pause） | 是 | 否（本层构成输入屏障） |
+| `NORMAL` | 根场景专用 | 是 | 是 |
+
+- 最上面的 modal 及其上方场景是活动区；它下面的所有场景都 `pause`；
+- 多个 modal 叠加时，低层 modal 也会被更高 modal 暂停；
+- `enter/leave/pause/resume` 幂等；`update` 只对 `entered && !paused` 调用；
+- `my_game_push_scene` / `my_game_pop_scene` / `my_game_replace_scene` 只排队，
+  在 `my_game_step` 帧尾统一生效；
+- push/replace 成功时，场景栈接管引用；失败时调用者仍然拥有该引用；
+- `my_game_pop_scene` 不能弹出根场景（返回 `MY_EBUSY`）；
+- `my_game_scene_count` / `my_game_scene_at` 查询已经生效的栈，不包含排队项；
+- 测试/工具可以调用 `my_game_apply_scene_changes` 立即应用排队项。
+
+场景 UI 仍然是屏幕空间：常用做法是 `my_game_create_ui` 为菜单/HUD/暂停各建
+一个根，在场景 `enter/leave` 里显示/隐藏。`my_game` 每帧更新并绘制所有 UI
+根；后创建的在上层。demo 的 `test/demo/main.c` 是完整例子。
+
+---
+
 ## 5. 相机跟随
 
 跟随本身是 `my_camera` 的功能，`my_game` 负责每帧调用 `my_camera_update`：
@@ -213,7 +299,7 @@ my_camera_set_deadzone(cam, 2.0, 1.5);    /* 中心死区，单位米 */
 my_camera_set_bounds(cam, 0.0, 0.0, 12.8, 9.6); /* 相机中心边界 */
 ```
 
-- 目标是强引用：相机活着时目标不会被释放；
+- 目标是强引用：相机存在期间，目标不会被释放；
 - `my_camera_clear_follow(cam)` 停止跟随；
 - 边界限制的是**相机中心**，不是可见矩形，和 view 的宽高比无关；
 - 多个 view 可以共享同一台相机；
@@ -235,9 +321,19 @@ my_game_obj_set_visible(&settings->base, 0);
 `my_game_create_ui` 创建的 UI **归 my_game 所有**：
 
 - 自动每帧 `my_ui_update`；
-- 自动在相机 pass 之后绘制；
+- 自动在场景栈之后绘制；
 - 按创建顺序绘制，后创建的在上层；
-- 不要自己 `my_ui_destroy`，`my_game_free` 会统一释放。
+- 不得由调用者执行 `my_ui_destroy`；`my_game_free` 会统一释放。
+
+菜单/HUD/暂停界面通常各建一个 UI 根，用场景的 `enter/leave` 显示或隐藏：
+
+```c
+static void pause_enter(my_scene* self)
+{
+    state* s = (state*)my_scene_userdata(self);
+    my_game_obj_set_visible(&s->pause_ui->base, 1);
+}
+```
 
 设置菜单里的控件照常用 `my_ui_panel_new` / `my_ui_label_new` /
 `my_ui_button_new` / `my_ui_slider_new` 创建。
@@ -249,7 +345,7 @@ my_game_obj_set_visible(&settings->base, 0);
 自动测试或工具需要精确控制每一帧时：
 
 ```c
-my_game_set_frame_delay(game, 0);   /* 不要在测试里 sleep */
+my_game_set_frame_delay(game, 0);   /* 测试中禁止 sleep */
 
 while (!my_game_should_close(game)) {
     /* 先注入合成事件，再让 game 跑完整一帧 */
@@ -264,8 +360,8 @@ my_game_draw(game);
 my_renderer_screenshot(my_game_renderer(game), "obj/frame.png");
 ```
 
-demo 的 `--autotest` 就是这样：用 `SDL_PushEvent` 注入事件，记录状态，再偶尔
-调用 `my_game_draw` 存图；正常运行时则完全交给 `my_game_run_frames`。
+demo 的 `--autotest` 使用 `SDL_PushEvent` 注入事件并记录状态，必要时调用
+`my_game_draw` 保存截图；正常运行路径由 `my_game_run_frames` 处理。
 
 ---
 
@@ -290,13 +386,20 @@ demo 的 `--autotest` 就是这样：用 `SDL_PushEvent` 注入事件，记录�
 ```c
 my_game* game = my_game_new(...);   /* 引用计数 1 的默认对象全部归 my_game */
 /* ... 使用 ... */
-my_game_free(game);                /* 逆序释放：UI -> camera -> scene ->
-                                    input -> renderer -> window */
+my_game_free(game);                /* 场景栈 leave/销毁 -> UI（view 放掉
+                                    camera/scene）-> camera/input ->
+                                    renderer -> window */
 ```
 
-不要在 `my_game_free` 之前单独销毁 `my_game_scene` / `my_game_camera` /
-`my_game_ui` / `my_game_view` / `my_game_renderer` / `my_game_window`。如果确实要
-提前移除某个对象，请改为使用底层 API 自己管理生命周期。
+- 根场景和所有 overlay 场景由场景栈持有；pop/replace 时栈会 `leave` 并从
+  栈顶向下销毁整棵世界树；
+- 不得在 `my_game_free` 之前单独销毁 `my_game_scene`、栈内场景、
+  `my_game_camera`、`my_game_ui`、`my_game_view`、`my_game_renderer` 或
+  `my_game_window`；
+- 如需提前移除场景，应使用 `my_game_pop_scene` / `my_game_replace_scene`；
+  不得对仍在栈中的场景调用 `my_scene_destroy`；
+- `my_game_free(NULL)` 安全。构造失败时 `my_game_new` 返回 `NULL`，原因在
+  `SDL_GetError()`。
 
 `my_game_free(NULL)` 安全。构造失败时 `my_game_new` 返回 `NULL`，原因在
 `SDL_GetError()`。
@@ -340,7 +443,7 @@ int main(int argc, char* argv[])
 
 对应关系：
 
-| 你的伪代码 | 实际 API |
+| 调用方伪代码 | 实际 API |
 |---|---|
 | 创建窗口 | `my_game_new()` 创建窗口、渲染器和默认对象 |
 | 创建默认根场景（自动设置相机等） | `my_game_scene(game)` + `my_game_camera(game)` |

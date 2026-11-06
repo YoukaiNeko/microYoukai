@@ -1,15 +1,20 @@
 # microYoukai 用户 API 手册
 
-> 对应头文件：`include/`（统一入口 [`microYoukai.h`](../include/microYoukai.h)；
-> 底层 [`core.h`](../include/core.h)、玩法层 [`game.h`](../include/game.h)）
-> 对应实现：`src/`
-> 目标平台：Windows XP 及以上、POSIX；SDL2 + OpenGL 2.0+
-> 读者：使用引擎写游戏、工具或自定义控件的人。
->
-> 本文只讲**怎么用**。对象模型的设计理由见 [my_object.md](my_object.md)，
-> 事件系统的分层与派发细节见 [events.md](events.md)，
-> 场景/相机的完整架构与多机位示例见 [camera.md](camera.md)，
-> 想少写主循环/窗口/默认对象样板代码见 [game.md](game.md) 的 `my_game`。
+> Version: alpha4.0
+> Status: alpha
+> Target: Windows XP+ / POSIX
+> Toolchain: SDL2 + OpenGL 2.0+
+
+对应头文件：
+
+- 统一入口：[`microYoukai.h`](../include/microYoukai.h)
+- 底层 API：[`core.h`](../include/core.h)
+- 玩法层 API：[`game.h`](../include/game.h)
+
+对应实现：`src/`。本文说明公开 API 的使用方式。对象模型的设计理由见
+[my_object.md](my_object.md)，事件分层见 [events.md](events.md)，场景与
+相机架构见 [camera.md](camera.md)，高层运行时见 [game.md](game.md) 与
+[scene.md](scene.md)。
 
 ---
 
@@ -141,6 +146,9 @@ int main(int argc, char* argv[])
 位于 `(6.4, 4.8)`。相机显示区域是全屏 UI 控件；UI 永远在世界上方。
 `ESC` 或点关闭按钮退出，由窗口内置的默认监听器处理。
 
+需要“开始菜单 → 世界 → 暂停 modal → additive 叠加层”时，用 `my_game` 的
+场景栈，见 [scene.md](scene.md)。
+
 > 旧的“世界对象直接挂窗口、用 `my_renderer_draw_children(window)` 画”的
 > 写法仍然兼容，但没有多机位和世界/UI 分离。新项目建议按上面的 scene +
 > camera + camera_view 结构写。完整说明见 [camera.md](camera.md)。
@@ -202,23 +210,25 @@ test/demo/main.c        -> test/demo/bin/<cfg>/microYoukai[.exe]
 
 ### 1.3 Demo 操作
 
+Demo 现在是一个场景栈示例：开始菜单（根场景）→ 游戏世界（替换根场景）→
+暂停菜单（MODAL）→ 调试层（ADDITIVE）。
+
 | 输入 | 行为 |
 |---|---|
-| `W A S D` / 方向键 / 左摇杆 | 移动棋盘方块 |
-| 鼠标左键点三个色块 | 改变方块颜色（控制台有日志） |
-| 拖动底部滑块 | 缩放方块 |
-| 右上角 `Settings` | 打开像素 UI 设置菜单 |
-| 设置菜单 | Move speed / Player scale 滑块、Grid / Fullscreen 开关、Close |
-| `R` / 手柄 `Y` | 重置 |
-| `C` | 开关相机跟随玩家 |
+| `Enter` / `Start Game` | 用游戏世界替换开始菜单根场景 |
+| `W A S D` / 方向键 / 左摇杆 | 移动玩家 |
+| `ESC` / 手柄 `Start` | 打开暂停菜单；在暂停菜单里再按一次恢复 |
+| `F3` | 开关 ADDITIVE 调试层（与游戏世界并行更新/渲染） |
+| `R` / 手柄 `Y` | 重置玩家、金币、分数和相机 |
+| `C` | 开关相机跟随 |
 | `Z` | 相机复位（世界中心、1x、0°） |
 | `+` / `-` / 鼠标滚轮 | 相机拉近/拉远（改变可见高度） |
 | `Q` / `E` | 相机滚转 |
-| `ESC` | 关闭设置菜单；菜单关闭时退出 |
+| `Pause` / `Resume` / `Main Menu` / `Quit` | 暂停菜单按钮 |
+| `ESC`（开始菜单） | 退出 |
 
 命令行参数：`--frames N`（跑 N 帧退出）、`--shot out.png`（第二帧存图）、
-`--texture a.png`（替换内置棋盘纹理）、`--settings`（启动即打开设置菜单）、
-`--autotest`（合成事件自测）、`--selftest`（库加载自检）。
+`--autotest`（场景栈 + 合成事件自测）、`--selftest`（库加载自检）。
 
 ---
 
@@ -307,7 +317,7 @@ y' = b*x + d*y + f
 
 ### 2.4 所有权：谁负责释放
 
-这是使用引擎时最容易出错的地方，先记住四条：
+所有权规则如下：
 
 1. **构造函数返回的对象引用计数为 1，调用者拥有它。**
 2. **`add_child` 成功即转移所有权**：父节点负责释放，调用者不要再 `put`。
@@ -317,6 +327,8 @@ y' = b*x + d*y + f
 | 资源 | 拥有者 | 释放方式 |
 |---|---|---|
 | `my_object` / `my_game_obj` | 创建者，或挂载后的父节点 | `my_object_destroy` / 父节点销毁 |
+| `my_scene`（独立使用） | 创建者；`my_camera_view` 另加强引用 | `my_scene_destroy` / 最后一个引用释放 |
+| `my_scene`（交给 `my_game` 栈） | 成功 push/replace 后归场景栈 | 栈 pop/replace/`my_game_free` 时销毁 |
 | 场景树根 `my_window` | 创建者 | `my_window_destroy` |
 | `my_texture` | 引用计数；`my_game_obj` 持强引用 | `my_texture_put` |
 | `my_font` | 引用计数；`my_text` 持强引用 | `my_font_put` |
@@ -363,10 +375,11 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 
 | 头文件 | 主要类型 | 职责 |
 |---|---|---|
+| [`core/my_version.h`](../include/core/my_version.h) | `MY_VERSION_*`、`my_version_string`、`my_version_number` | 版本宏、版本字符串与数值 |
 | [`core/my_object.h`](../include/core/my_object.h) | `my_object`、`my_object_ops`、`my_list_head` | 根对象、引用计数、场景树、回调分发 |
 | [`core/my_game_obj.h`](../include/core/my_game_obj.h) | `my_game_obj`、`my_mat2x3`、`my_render_props` | 几何节点、局部/世界变换、渲染属性 |
 | [`core/my_window.h`](../include/core/my_window.h) | `my_window` | SDL 窗口、GL 上下文、帧循环、坐标换算 |
-| [`core/my_scene.h`](../include/core/my_scene.h) | `my_scene` | 独立于窗口的虚拟世界根 + 世界派发器 |
+| [`core/my_scene.h`](../include/core/my_scene.h) | `my_scene`、`my_scene_ops` | 虚拟世界根、场景生命周期与世界派发器 |
 | [`core/my_camera.h`](../include/core/my_camera.h) | `my_camera` | 2D 正交机位：中心、旋转、可见高度、跟随 |
 | [`core/my_renderer.h`](../include/core/my_renderer.h) | `my_renderer` | GLSL 程序、场景遍历、相机 pass、排序绘制、调试线 |
 | [`core/my_texture.h`](../include/core/my_texture.h) | `my_texture` | 图片 → GL 纹理，引用计数 |
@@ -481,7 +494,7 @@ struct my_object {
 
 关键规则：
 
-- `add_child` 成功后**不要**再对 child 调 `put`，否则父子各持一份引用会泄漏；
+- `add_child` 成功后不得再对 child 调用 `put`，否则父子各持一份引用，导致泄漏；
 - child 仍有 `parent` 时直接 `put` 属于误用，调试版会打印警告并强制摘链；
 - child 仍有 children 时直接 `put` 属于误用，调试版会打印警告并强制销毁子树；
 - `destroy` 是正常回收整棵子树的方式。若对象还挂在父节点上，它先销毁后代，
@@ -536,8 +549,8 @@ struct my_object_ops {
 | `release` | 引用归零 | **必须释放整块对象内存**，通常调 `my_object_free` |
 | `event` | 事件派发 | 返回 `MY_EV_CONSUMED` 停止冒泡，见第 9 节 |
 
-老代码可以只初始化前 5 项；`event` 放在最后就是为了兼容。
-没有的行为写 `NULL`，不要写空壳函数。
+既有代码可以只初始化前 5 项；`event` 放在最后以保持兼容。
+未实现的行为应设为 `NULL`，不应提供空实现。
 
 ### 4.6 回调分发
 
@@ -687,6 +700,7 @@ my_label* my_label_new(const char* name)
 | `my_game_obj_set_uv(self, u0, v0, u1, v1)` | 设置 UV 子矩形；不 clamp，可用于图集/精灵表 |
 | `my_game_obj_set_flip(self, flip_x, flip_y)` | 只翻转 UV，不改变顶点/位置 |
 | `my_game_obj_set_visible(self, visible)` | `0` 时连同子树跳过渲染和拾取 |
+| `my_game_obj_visible(self)` | 查询 visible 标志 |
 | `my_game_obj_set_pickable(self, pickable)` | `0` 时不参与命中测试（UI 标签/面板/装饰） |
 | `my_game_obj_pickable(self)` | 查询是否可拾取 |
 
@@ -722,7 +736,7 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 上下文的持有者。它**不负责绘制场景**，绘制交给 `my_renderer`。
 
 > 新架构下，虚拟世界对象挂在独立的 `my_scene` 下，窗口树下只放 UI
-> （包括 `my_camera_view`）。旧的“世界对象直接挂窗口”写法仍然能画，
+> （包括 `my_camera_view`）。既有的“世界对象直接挂窗口”写法仍可渲染，
 > 但没有相机、多机位和世界/UI 分离。推荐从 [camera.md](camera.md) 开始。
 
 ### 6.1 创建与销毁
@@ -910,7 +924,7 @@ my_window_present(win);
   窗口子树。新结构里世界挂在 `my_scene`，要在相机 pass 里
   `draw_children(scene)` 或 `my_renderer_draw_scene(scene)`；UI 用
   `my_renderer_draw_ui(ui)`。
-  `draw_tree(window)` 会把窗口自己也画出来（默认白色铺满视口），一般不要。
+  `draw_tree(window)` 会绘制窗口自身（默认白色铺满视口），通常不应使用。
 - 返回值是**收集到的对象数**，不是 draw call 数；`begin` 里的统计才是实际
   绘制数（`my_renderer_object_count` / `my_renderer_draw_calls`）。
 - 收集顺序是深度优先；排序按 `world_z` 升序（小的先画、在后面），z 相同
@@ -935,7 +949,7 @@ my_renderer_draw_lines(renderer, lines, 4, 0.8, 0.2, 0.2, 1.0);
 - 必须在 `begin` 和 `end` 之间调用；
 - 会计入 `draw_calls`，但不计入 `objects`。
 
-注意别把“double 的个数”当顶点数传进来：数组里存了 `N` 个坐标分量时，
+注意不得将“double 的个数”当作顶点数传入：数组包含 `N` 个坐标分量时，
 实际顶点数是 `N / 2`。`my_camera_view_draw_grid()` 已经封装了这个换算，
 自己画线时仍需注意。
 
@@ -1001,6 +1015,17 @@ my_renderer_end(r);
 | `my_scene_get/put(self)` | `void` | 强引用；camera_view 内部使用 |
 | `my_scene_dispatcher(self)` | `my_dispatcher*` | 世界自己的 focus/hover/pressed |
 | `my_scene_dispatch(self, ev)` | `int` | 派发一个已经是世界坐标的事件 |
+| `my_scene_set_ops(self, ops, user)` | `void` | 绑定 enter/leave/pause/resume/update 回调 |
+| `my_scene_get_ops/userdata` | 对应类型 | 查询场景回调和用户数据 |
+| `my_scene_enter/leave/pause/resume` | `void` | 生命周期通知；幂等，my_game 自动调用 |
+| `my_scene_update(self, dt)` | `void` | 仅 `entered && !paused` 时调用 update 回调 |
+| `my_scene_entered/paused/active` | `int` | 查询生命周期状态 |
+| `my_scene_get_mode(self)` | `my_scene_mode` | `NORMAL` / `ADDITIVE` / `MODAL` |
+| `my_scene_update_count(self)` | `unsigned long` | 已执行的 update 次数（调试/测试） |
+
+独立使用时，场景生命周期要自己调；使用 `my_game` 时由栈自动管理。
+`my_game_push_scene` / `my_game_replace_scene` 成功即接管调用者那份引用，
+失败时调用者仍拥有它。栈的完整规则见 [scene.md](scene.md)。
 
 **my_camera**
 
@@ -1035,21 +1060,36 @@ my_renderer_end(r);
 | `my_camera_view_draw_axes(self, r)` | `void` | 相机 pass 内画世界 X/Y 轴 |
 | `my_camera_view_begin_render/draw_scene/end_render` | `int`/`void` | 相机 pass |
 | `my_camera_view_draw(self, renderer)` | `int` | begin + draw scene + end |
+| `my_camera_view_set_event_fn(self, fn, user)` | `void` | 替换场景事件出口；`NULL` 恢复直接转发给 scene |
+| `my_camera_view_get_event_fn(self)` | 函数指针 | 查询当前事件出口 |
 
-完整示例、分屏、生命周期和常见坑见 [camera.md](camera.md)。
+`my_game` 会把 `set_event_fn` 指向自己的场景栈路由器；单独使用 camera_view
+时可以完全不设置它。完整示例、分屏与生命周期说明见 [camera.md](camera.md)。
 
 ### 7.7 my_game 速查
 
-`my_game` 是高层便利层，封装默认对象和主循环；完整说明见 [game.md](game.md)。
+`my_game` 是高层便利层，封装默认对象、场景栈与主循环；完整说明见
+[game.md](game.md)。根场景在 `my_game_new` 后尚未 `enter`，首次
+`my_game_step` 或 `my_game_draw` 前会自动 `enter`，因此业务可以在此之前
+设置 `my_scene_ops`。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `my_game_new(title, w, h)` | `my_game*` | 创建窗口/渲染器/scene/camera/UI/input/view |
+| `my_game_new(title, w, h)` | `my_game*` | 创建窗口/渲染器/根 scene/camera/UI/input/view |
 | `my_game_free(self)` | `void` | 按顺序释放 my_game 拥有的一切 |
-| `my_game_window/renderer/scene/camera/input/ui/view` | 对应类型 | 访问默认对象 |
-| `my_game_create_ui(self)` | `my_ui*` | 额外 UI 根（设置菜单）；my_game 拥有并自动绘制 |
-| `my_game_set_update(self, fn, user)` | `void` | 每帧业务更新（事件后、相机更新前） |
-| `my_game_set_world_draw(self, fn, user)` | `void` | 相机 pass 内、scene 之前的背景绘制 |
+| `my_game_window/renderer/scene/camera/input/ui/view` | 对应类型 | 访问默认/根对象 |
+| `my_game_scene(self)` | `my_scene*` | 栈底根场景 |
+| `my_game_top_scene(self)` | `my_scene*` | 栈顶场景 |
+| `my_game_scene_count(self)` | `int` | 当前栈大小（不含尚未应用的切换） |
+| `my_game_scene_at(self, i)` | `my_scene*` | 0 = 根；越界返回 `NULL` |
+| `my_game_push_scene(self, scene, mode)` | `int` | 压入 `ADDITIVE` / `MODAL` 场景 |
+| `my_game_pop_scene(self)` | `int` | 弹出栈顶；根场景不可弹出 |
+| `my_game_replace_scene(self, scene)` | `int` | 清空整个栈并替换根场景 |
+| `my_game_apply_scene_changes(self)` | `int` | 立即应用排队切换；一般由 `step` 自动调用 |
+| `my_game_dispatch_event(self, ev)` | `int` | 按栈顶→底派发世界事件，modal 处停止 |
+| `my_game_create_ui(self)` | `my_ui*` | 额外 UI 根（菜单/HUD）；my_game 拥有并自动绘制 |
+| `my_game_set_update(self, fn, user)` | `void` | 每帧全局更新（场景更新之前） |
+| `my_game_set_world_draw(self, fn, user)` | `void` | 相机 pass 内、场景之前的背景绘制 |
 | `my_game_set_before_present(self, fn, user)` | `void` | present 前回调（截图） |
 | `my_game_mainloop(self)` | `int` | 跑主循环直到关闭（`my_game` 的方法） |
 | `my_game_run_frames(self, n)` | `int` | 跑 n 帧；`n <= 0` 无限 |
@@ -1059,9 +1099,14 @@ my_renderer_end(r);
 | `my_game_frame_count/dt/elapsed` | `unsigned long`/`double` | 帧数、上一帧 dt、总时间 |
 | `my_game_set_frame_delay(self, ms)` | `void` | 有 vsync 时默认 0，否则 16；0 = 不限制 |
 
-**自动行为**：`my_input_begin_frame`、`my_window_pump`、`my_camera_update`、
-`my_ui_update`、相机 pass、UI pass、present 都由 my_game 完成。因此业务 update
-里**不要**再重复调用 `my_camera_update`。
+**自动行为**：`my_input_begin_frame`、`my_window_pump`、场景 update、
+`my_camera_update`、`my_ui_update`、相机 pass、场景栈绘制、UI pass、present
+与帧尾场景切换均由 my_game 完成。业务代码不得重复调用 `my_camera_update`。
+场景回调中不得直接销毁场景；push/pop/replace 会延迟到帧尾统一应用。
+
+`my_game_apply_scene_changes` 仅用于测试或工具同步检查；正常运行时不得在
+渲染回调中调用，否则会提前切换场景。场景切换应用期间重入调用返回
+`MY_EBUSY`。
 
 ---
 
@@ -1093,7 +1138,7 @@ my_game_obj_set_texture(player, tex);
 my_texture_put(tex);        /* 对象持有一份，调用者放掉自己的 */
 ```
 
-- **加载、释放都要求当前有 GL 上下文**：窗口还活着、上下文已创建。
+- **加载与释放均要求当前存在 GL 上下文**：窗口有效且上下文已创建。
   在 `my_window_destroy` 之后释放纹理，`glDeleteTextures` 没有上下文，属于未定义行为。
 - `my_texture_load` 内部会 `IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG)`；不负责 `IMG_Quit`。
 - 上传时统一转成 RGBA32，并**上下翻转**，所以纹理的 `v=0` 对应图片底部，
@@ -1319,7 +1364,7 @@ static int log_event(my_notifier* self, my_event* ev)
 - 返回 `MY_EV_CONSUMED` 会设置 `MY_EVF_HANDLED` 并**完全跳过场景派发**；
 - `my_input_attach` 就是添加一个优先级 100 的通知器；
 - 通知器节点归添加者所有；`my_dispatcher_free` 会释放仍未摘除的节点，
-  但如果节点指针还被别人持有，必须先摘，否则悬垂。输入映射因此要求
+  但如果节点指针仍由其他代码持有，必须先摘除，否则会悬垂。输入映射因此要求
   “先 detach，再销毁窗口”。
 
 ### 9.7 派发器
@@ -1898,9 +1943,10 @@ while (!my_window_should_close(win)) {
 - UI 控件由 `my_ui` 根管理，不要单独 `my_object_del_child`；销毁请用
   `my_ui_destroy()` 或随窗口一起销毁；
 - `my_ui` 的生命周期跟着窗口：窗口销毁会销毁整棵 UI 子树；
-- Demo 的设置菜单用**第二个 `my_ui` 根**（`z=2000`）+ 全屏 `pickable=1`
-  背景做模态：主 UI 被挡住，`ESC`/背景点击/`Close` 关闭。可以参考
-  `test/demo/main.c` 里的 `demo_settings_*`；
+- Demo 的菜单/HUD/暂停分别用**独立 `my_ui` 根**，由场景 `enter/leave`
+  显示/隐藏；暂停根用全屏 `pickable=1` 背景挡住下层 UI，真正的暂停逻辑由
+  `MODAL` 场景负责。可以参考 `test/demo/main.c` 的 `demo_build_ui` /
+  `pause_enter`；
 - `my_camera_view` 也是 UI 控件（默认 `z=-1000`、`alpha=0`、`pickable=1`）：
   它不画自己，只负责接住指针并把事件转发给 scene。世界对象不在 UI 树里，
   UI 永远画在相机区域之后。
@@ -1929,7 +1975,7 @@ my_camera_destroy(cam);
 /* 3. 渲染器先于窗口销毁（它持有 window 指针） */
 my_renderer_free(renderer);
 
-/* 4. 自己持有的纹理/文本/字体在窗口还活着时释放
+/* 4. 自己持有的纹理/文本/字体在窗口仍有效时释放
  *    （删除 GL 纹理需要上下文；TTF 字体本身不依赖 GL，但文本会） */
 my_texture_put(extra_texture);
 my_object_destroy(&extra_text->base.base);
@@ -1987,21 +2033,22 @@ my_game_obj_add_child(parent, obj);                    /* 所有权转移，coun
 /* 父节点持有 1 份，自己持有 1 份 */
 
 my_object_destroy(&obj->base);                         /* 父节点那份被放掉，count = 1 */
-/* 对象仍然活着（自己那份），可以继续用；最后： */
+/* 对象仍然有效（调用者持有一份引用），可以继续使用；最后： */
 my_object_put(&obj->base);                             /* count = 0，释放 */
 ```
 
-如果没有 `get` 就直接 `add_child`，之后不要再 `put`——树已经拥有它。
+如果未调用 `get` 而直接调用 `add_child`，之后不得再调用 `put`：树已经拥有该对象。
 
 ---
 
 ## 15. 完整示例
 
-下面是一个可运行的**旧式窗口内场景**示例：WASD/左摇杆移动、按钮改色、
-滑块缩放、R/Y 重置、ESC 退出。它把世界对象直接挂在窗口下，仍然兼容，
-但没有相机/多机位；`test/demo/main.c` 现在已改为 `my_scene + my_camera +
-my_camera_view` 结构。新项目请先看 [camera.md](camera.md)，那里的结构和
-`test/demo/main.c` 一致。
+下面是一个可运行的**旧式窗口内场景**示例，仅用于说明底层控件和事件：
+WASD/左摇杆移动、按钮改色、滑块缩放、R/Y 重置。它把世界对象直接挂在窗口下，
+仍然兼容，但没有相机/多机位，也不使用场景栈。
+
+新项目请先看 [scene.md](scene.md) 和 [camera.md](camera.md)：`test/demo/main.c`
+现在使用 `my_scene + my_scene_ops + my_game` 的场景栈结构。
 
 ```c
 #include "microYoukai.h"
@@ -2237,7 +2284,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 - 监听器是否注册在按钮的 `my_object` 上，mask 是否包含 `MY_EV_MOUSE_UP`；
 - 是否在按下后移出按钮再松手（这不算点击）；
 - 按钮的 `ops->event` 会消费事件，但监听器仍会收到；如果监听器返回
-  `CONTINUE`，事件会继续冒泡，可能触发别的逻辑。
+  `CONTINUE`，事件会继续冒泡，可能触发其他逻辑。
 
 ### 16.6 键盘没反应
 
@@ -2308,7 +2355,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
   `width/height > 0`；
 - 面板、标签、按钮文字默认 `pickable=0`，不会挡住按钮/滑块；
 - 检查锚点和像素矩形：`x/y` 是相对锚点的偏移，不是绝对坐标；
-- UI 根默认 `z=1000`；如果给控件设了更高的 z，注意它是否盖住别的控件；
+- UI 根默认 `z=1000`；若为控件设置更高 z，需要确认是否会覆盖其他控件；
 - 不要直接写 `widget->base.base.x`，用 `my_ui_widget_set_rect()`；
 - 窗口 resize 后要贴边，给控件设 `ax/ay`（例如右上角 `ax=1, ay=0`）。
 
@@ -2338,7 +2385,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 
 ### 17.1 不属于用户 API 的接口
 
-这些函数在头文件里可见，但主要是引擎内部使用；除非你在扩展引擎，否则不要调：
+这些函数在头文件中可见，主要用于引擎内部；除扩展引擎外不应调用：
 
 | 接口 | 说明 |
 |---|---|
@@ -2384,9 +2431,9 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | 头文件 | 函数 |
 |---|---|
 | `my_object.h` | `my_object_new` `my_object_init` `my_object_get` `my_object_put` `my_object_destroy` `my_object_free` `my_object_valid` `my_object_add_child` `my_object_del_child` `my_object_activate` `my_object_first_child` `my_object_next_sibling` `my_object_child_count` `my_object_set_name` `my_object_name` `my_object_parent` `my_object_set_private` `my_object_private` `my_object_flush` `my_object_render` |
-| `my_game_obj.h` | `my_game_obj_new` `my_game_obj_init` `my_game_obj_valid` `my_game_obj_ops` `my_game_obj_set_position` `my_game_obj_set_z` `my_game_obj_set_rotation` `my_game_obj_set_scale` `my_game_obj_set_size` `my_game_obj_set_anchor` `my_game_obj_set_texture` `my_game_obj_texture` `my_game_obj_set_color` `my_game_obj_set_uv` `my_game_obj_set_flip` `my_game_obj_set_alpha` `my_game_obj_set_visible` `my_game_obj_set_pickable` `my_game_obj_pickable` `my_game_obj_mark_dirty` `my_game_obj_world_matrix` `my_game_obj_world_x` `my_game_obj_world_y` `my_game_obj_world_z` `my_game_obj_world_rotation` `my_game_obj_world_scale` `my_game_obj_world_to_local` `my_game_obj_contains` `my_game_obj_parent` `my_game_obj_first_child` `my_game_obj_next_sibling` `my_game_obj_add_child` |
+| `my_game_obj.h` | `my_game_obj_new` `my_game_obj_init` `my_game_obj_valid` `my_game_obj_ops` `my_game_obj_set_position` `my_game_obj_set_z` `my_game_obj_set_rotation` `my_game_obj_set_scale` `my_game_obj_set_size` `my_game_obj_set_anchor` `my_game_obj_set_texture` `my_game_obj_texture` `my_game_obj_set_color` `my_game_obj_set_uv` `my_game_obj_set_flip` `my_game_obj_set_alpha` `my_game_obj_set_visible` `my_game_obj_visible` `my_game_obj_set_pickable` `my_game_obj_pickable` `my_game_obj_mark_dirty` `my_game_obj_world_matrix` `my_game_obj_world_x` `my_game_obj_world_y` `my_game_obj_world_z` `my_game_obj_world_rotation` `my_game_obj_world_scale` `my_game_obj_world_to_local` `my_game_obj_contains` `my_game_obj_parent` `my_game_obj_first_child` `my_game_obj_next_sibling` `my_game_obj_add_child` |
 | `my_window.h` | `my_window_new` `my_window_destroy` `my_window_valid` `my_window_pump` `my_window_dispatcher` `my_window_should_close` `my_window_request_close` `my_window_make_current` `my_window_present` `my_window_set_fullscreen` `my_window_msaa_samples` `my_window_vsync` `my_window_set_view_width` `my_window_ppm` `my_window_view_height` `my_window_pixel_to_world` `my_window_world_to_pixel` `my_window_sdl` |
-| `my_scene.h` | `my_scene_new` `my_scene_destroy` `my_scene_valid` `my_scene_get` `my_scene_put` `my_scene_dispatcher` `my_scene_dispatch` |
+| `my_scene.h` | `my_scene_new` `my_scene_destroy` `my_scene_valid` `my_scene_get` `my_scene_put` `my_scene_dispatcher` `my_scene_dispatch` `my_scene_set_ops` `my_scene_get_ops` `my_scene_userdata` `my_scene_enter` `my_scene_leave` `my_scene_pause` `my_scene_resume` `my_scene_update` `my_scene_entered` `my_scene_paused` `my_scene_active` `my_scene_get_mode` `my_scene_update_count` |
 | `my_camera.h` | `my_camera_new` `my_camera_destroy` `my_camera_valid` `my_camera_get` `my_camera_put` `my_camera_set_position` `my_camera_set_rotation` `my_camera_set_view_height` `my_camera_view_height` `my_camera_zoom_by` `my_camera_set_clear_color` `my_camera_view_matrix` `my_camera_world_to_view` `my_camera_view_to_world` `my_camera_world_x` `my_camera_world_y` `my_camera_world_rotation` `my_camera_follow` `my_camera_clear_follow` `my_camera_set_follow_offset` `my_camera_set_deadzone` `my_camera_set_bounds` `my_camera_clear_bounds` `my_camera_update` |
 | `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_begin_camera` `my_renderer_end_camera` `my_renderer_draw_scene` `my_renderer_draw_camera` `my_renderer_draw_ui` `my_renderer_screenshot` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |
 | `my_texture.h` | `my_texture_load` `my_texture_from_surface` `my_texture_get` `my_texture_put` `my_texture_valid` `my_texture_id` `my_texture_width` `my_texture_height` |
@@ -2396,8 +2443,9 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_ui_label.h` | `my_ui_label_new` `my_ui_label_valid` `my_ui_label_set_text` `my_ui_label_set_font` `my_ui_label_set_color` `my_ui_label_string` |
 | `my_ui_button.h` | `my_ui_button_new` `my_ui_button_valid` `my_ui_button_set_color` `my_ui_button_set_text` `my_ui_button_clicks` `my_ui_button_hovered` `my_ui_button_pressed` |
 | `my_ui_slider.h` | `my_ui_slider_new` `my_ui_slider_valid` `my_ui_slider_set_value` `my_ui_slider_value` `my_ui_slider_dragging` `my_ui_slider_set_colors` |
-| `my_camera_view.h` | `my_camera_view_new` `my_camera_view_new_fullscreen` `my_camera_view_destroy` `my_camera_view_valid` `my_camera_view_camera` `my_camera_view_scene` `my_camera_view_set_camera` `my_camera_view_set_scene` `my_camera_view_set_rect` `my_camera_view_set_anchor` `my_camera_view_set_fullscreen` `my_camera_view_refresh` `my_camera_view_pixel_rect` `my_camera_view_pixel_to_world` `my_camera_view_world_to_pixel` `my_camera_view_visible_rect` `my_camera_view_draw_grid` `my_camera_view_draw_axes` `my_camera_view_begin_render` `my_camera_view_draw_scene` `my_camera_view_end_render` `my_camera_view_draw` |
-| `my_game.h` | `my_game_new` `my_game_free` `my_game_valid` `my_game_window` `my_game_renderer` `my_game_scene` `my_game_camera` `my_game_input` `my_game_ui` `my_game_view` `my_game_create_ui` `my_game_set_update` `my_game_set_world_draw` `my_game_set_before_present` `my_game_mainloop` `my_game_run_frames` `my_game_step` `my_game_draw` `my_game_quit` `my_game_should_close` `my_game_frame_count` `my_game_dt` `my_game_elapsed` `my_game_set_frame_delay` |
+| `my_camera_view.h` | `my_camera_view_new` `my_camera_view_new_fullscreen` `my_camera_view_destroy` `my_camera_view_valid` `my_camera_view_camera` `my_camera_view_scene` `my_camera_view_set_camera` `my_camera_view_set_scene` `my_camera_view_set_event_fn` `my_camera_view_get_event_fn` `my_camera_view_set_rect` `my_camera_view_set_anchor` `my_camera_view_set_fullscreen` `my_camera_view_refresh` `my_camera_view_pixel_rect` `my_camera_view_pixel_to_world` `my_camera_view_world_to_pixel` `my_camera_view_visible_rect` `my_camera_view_draw_grid` `my_camera_view_draw_axes` `my_camera_view_begin_render` `my_camera_view_draw_scene` `my_camera_view_end_render` `my_camera_view_draw` |
+| `my_game.h` | `my_game_new` `my_game_free` `my_game_valid` `my_game_window` `my_game_renderer` `my_game_scene` `my_game_top_scene` `my_game_scene_count` `my_game_scene_at` `my_game_camera` `my_game_input` `my_game_ui` `my_game_view` `my_game_create_ui` `my_game_push_scene` `my_game_pop_scene` `my_game_replace_scene` `my_game_apply_scene_changes` `my_game_dispatch_event` `my_game_set_update` `my_game_set_world_draw` `my_game_set_before_present` `my_game_mainloop` `my_game_run_frames` `my_game_step` `my_game_draw` `my_game_quit` `my_game_should_close` `my_game_frame_count` `my_game_dt` `my_game_elapsed` `my_game_set_frame_delay` |
+| `my_version.h` | `my_version_string` `my_version_number` |
 | `my_event.h` | `my_object_listen` `my_object_listen_capture` `my_object_unlisten` `my_dispatcher_notifier_add` `my_dispatcher_notifier_del` `my_dispatcher_init` `my_dispatcher_free` `my_dispatcher_set_root` `my_dispatcher_push` `my_dispatcher_flush` `my_dispatcher_dispatch_now` `my_dispatcher_focus` `my_dispatcher_hover` `my_dispatcher_pressed` `my_dispatcher_set_focus` `my_dispatcher_clear_hover` `my_dispatcher_clear_pointer` `my_dispatcher_pick` `my_dispatcher_pick_rebuilds` `my_dispatcher_dropped` `my_event_target_gone` |
 | `my_input.h` | `my_input_new` `my_input_free` `my_input_bind_key` `my_input_bind_key_pair` `my_input_bind_mouse` `my_input_bind_gamepad_button` `my_input_bind_gamepad_axis` `my_input_set_deadzone` `my_input_deadzone` `my_input_attach` `my_input_detach` `my_input_begin_frame` `my_input_down` `my_input_pressed` `my_input_released` `my_input_axis` `my_input_action_count` `my_input_action_name` |
 | `my_button.h` | `my_button_new` `my_button_valid` `my_button_set_color` `my_button_clicks` `my_button_hovered` `my_button_pressed` |

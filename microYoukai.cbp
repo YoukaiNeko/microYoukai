@@ -31,39 +31,118 @@
 			</Target>
 		</Build>
 		<Compiler>
+			<Add option="-std=gnu11" />
 			<Add option="-Wall" />
-			<Add directory="C:/SDKS/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/include" />
+			<Add option="-Wextra" />
+			<Add directory="include" />
+			<Add directory="win32sdk/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/include" />
+			<Add directory="win32sdk/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/include/SDL2" />
+			<Add directory="win32sdk/SDL2_image-2.0.5/i686-w64-mingw32/include" />
+			<Add directory="win32sdk/SDL2_ttf-2.0.18/i686-w64-mingw32/include" />
+			<Add directory="win32sdk/SDL2_mixer-2.0.4/i686-w64-mingw32/include" />
+			<Add directory="win32sdk/gettext1.0-iconv1.19-shared-32-dev-gcc/include" />
 		</Compiler>
 		<Linker>
 			<Add library="mingw32" />
 			<Add library="SDL2main" />
-			<Add library="SDL2.dll" />
+			<Add library="SDL2" />
+			<Add library="SDL2_image" />
+			<Add library="SDL2_ttf" />
+			<Add library="SDL2_mixer" />
+			<Add library="opengl32" />
+			<Add library="intl" />
+			<Add library="iconv" />
 			<Add library="user32" />
 			<Add library="gdi32" />
 			<Add library="winmm" />
 			<Add library="dxguid" />
-			<Add directory="C:/SDKS/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/lib" />
+			<Add directory="win32sdk/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/lib" />
+			<Add directory="win32sdk/SDL2_image-2.0.5/i686-w64-mingw32/lib" />
+			<Add directory="win32sdk/SDL2_ttf-2.0.18/i686-w64-mingw32/lib" />
+			<Add directory="win32sdk/SDL2_mixer-2.0.4/i686-w64-mingw32/lib" />
+			<Add directory="win32sdk/gettext1.0-iconv1.19-shared-32-dev-gcc/lib" />
+			<Add directory="lib/Debug" />
 		</Linker>
 		<Unit filename="Makefile" />
 		<Unit filename="configure" />
 		<Unit filename="include/microYoukai.h" />
 		<Unit filename="include/core.h" />
 		<Unit filename="include/game.h" />
+		<Unit filename="include/core/my_version.h" />
 		<Unit filename="include/core/my_object.h" />
+		<Unit filename="include/core/my_game_obj.h" />
+		<Unit filename="include/core/my_texture.h" />
+		<Unit filename="include/core/my_font.h" />
+		<Unit filename="include/core/my_text.h" />
+		<Unit filename="include/core/my_event.h" />
+		<Unit filename="include/core/my_input.h" />
+		<Unit filename="include/core/my_window.h" />
 		<Unit filename="include/core/my_scene.h" />
 		<Unit filename="include/core/my_camera.h" />
+		<Unit filename="include/core/my_renderer.h" />
+		<Unit filename="include/game/my_button.h" />
+		<Unit filename="include/game/my_slider.h" />
+		<Unit filename="include/game/my_ui.h" />
+		<Unit filename="include/game/my_ui_label.h" />
+		<Unit filename="include/game/my_ui_button.h" />
+		<Unit filename="include/game/my_ui_slider.h" />
 		<Unit filename="include/game/my_camera_view.h" />
 		<Unit filename="include/game/my_game.h" />
 		<Unit filename="test/demo/main.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="src/my_version.c">
+			<Option compilerVar="CC" />
+		</Unit>
 		<Unit filename="src/my_object.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_game_obj.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_texture.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_font.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_text.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_event.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_input.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_window.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_scene.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_camera.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_renderer.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_button.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_slider.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_ui.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_ui_label.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_ui_button.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_ui_slider.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_camera_view.c">
@@ -74,7 +153,8 @@
 		</Unit>
 		<Extensions>
 			<code_completion>
-				<search_path add="include\SDL2" />
+				<search_path add="include" />
+				<search_path add="win32sdk/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/include" />
 			</code_completion>
 			<envvars />
 			<debugger />

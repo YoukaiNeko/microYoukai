@@ -1,8 +1,8 @@
 /* ===========================================================================
- * include/my_window.h —— my_window：引擎的视口，也是场景树的根
+ * include/my_window.h - my_window：引擎视口与场景树根节点
  *
- * 继承：my_game_obj -> my_object（首成员，偏移 0），所以
- *   my_window* 可直接当 my_game_obj* / my_object* 用。
+ * 继承：my_game_obj -> my_object（首成员，偏移 0），因此
+ *   my_window* 可直接作为 my_game_obj* 或 my_object* 使用。
  *
  * 坐标：
  *   - 窗口自身的 width/height 是**视口尺寸（米）**，默认视口宽 12.8m，

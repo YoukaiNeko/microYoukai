@@ -1,11 +1,21 @@
 # microYoukai
 
-一个用 C 写的 2D 游戏引擎：**内核风格的对象模型 + SDL2 + OpenGL 2.0+**，
-目标平台是 Windows XP 及以上，同时保持 POSIX 可编译。
+> Version: alpha4.0
+> Status: alpha
+> Target: Windows XP+ / POSIX
 
-引擎本身很小，重点是“把 C 里靠约定维持的东西固化成规则”：基类首成员继承、
-`container_of`、引用计数、侵入式链表、`ops` 行为表、负 errno 返回值。
-写法参照 Linux 内核的 `kobject` / `kref` / `file_operations` / `list_head`。
+microYoukai 是一个使用 C 编写的 2D 游戏引擎，采用内核风格的对象模型，基于
+SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行为为核心，
+目标是在保持 C 语言可移植性的同时提供可预测的资源管理。
+
+设计约束：
+
+- 基类使用首成员继承，类型转换使用 `MY_CONTAINER_OF`；
+- 对象生命周期由引用计数管理；
+- 树结构使用侵入式双向链表；
+- 多态使用 `const my_object_ops` 行为表；
+- 失败路径统一返回 `MY_OK` 或负 errno；
+- 对象、场景、窗口与输入均为单线程模型。
 
 ## 特性
 
@@ -29,17 +39,19 @@
 - **场景与相机**：`my_scene` 独立于窗口的虚拟世界；`my_camera` 正交机位
   （中心/旋转/可见高度、跟随、死区、中心边界）；`my_camera_view` 是像素
   矩形 UI 控件，支持一个世界多机位、分屏/画中画，UI 固定屏幕空间；
-- **应用运行时**：`my_game` 自动创建窗口/渲染器/scene/camera/UI/input，
-  跑主循环（事件、dt、相机跟随、UI 布局、相机 pass、UI pass、present），
-  业务只写 update 回调和场景内容；
+- **场景栈**：`my_scene_ops` 生命周期（enter/leave/pause/resume/update），
+  根场景替换、`ADDITIVE` 并行层、`MODAL` 暂停/输入屏障、帧尾延迟切换；
+- **应用运行时**：`my_game` 自动创建窗口/渲染器/根场景/camera/UI/input，
+  管理场景栈，跑主循环（事件、场景 update、dt、相机跟随、UI 布局、
+  场景栈 pass、UI pass、present），业务只写场景回调和内容；
 - **渲染辅助**：`my_renderer_screenshot` 存 PNG；`my_camera_view_draw_grid`
   / `draw_axes` 画米制网格和坐标轴；
 - **平滑显示**：窗口优先请求 4x MSAA（失败回退 2x/关闭），启用 vsync 时不再
   叠加固定 sleep，避免 60Hz 被拖到约 30Hz；
-- **设置菜单 Demo**：像素 UI 的第二层模态菜单，包含滑块、开关、关闭、
-  ESC/背景关闭，实际控制移动速度、玩家缩放和网格显示；
-- **自动测试**：`--autotest` 用合成事件覆盖点击、拖动、按键、手柄、捕获、
-  拾取缓存、设置菜单、焦点清理；
+- **场景 Demo**：开始菜单、游戏世界、暂停 modal 与 F3 additive 调试层；
+  场景 enter/leave 控制各自 UI，共用相机与主显示区域；
+- **自动测试**：`--autotest` 覆盖场景生命周期、延迟替换、modal 暂停与输入
+  屏障、additive 并行更新、输入派发、UI 按钮、ESC/F3、相机跟随与截图；
 - **XP 兼容**：PE 子系统 5.01、静态链接 gcc/C++ 运行时、DLL 随构建复制。
 
 ## API 分层
@@ -56,11 +68,21 @@
 #include "core.h"          /* 只用底层 */
 ```
 
-`microYoukai.h` 是品牌名，刻意保留 CamelCase；其余类型/函数仍是 `my_*` 小写。
+`microYoukai.h` 是品牌名，保留 CamelCase；其余类型与函数使用 `my_*`
+小写命名。
+
+版本信息：
+
+```c
+#include "microYoukai.h"
+
+printf("%s (%#x)\n", my_version_string(), my_version_number());
+/* alpha4.0 (0x40000) */
+```
 
 ## 最小程序
 
-`my_game` 把窗口、渲染器、场景、相机、UI、输入和主循环一次创建好：
+`my_game` 统一创建窗口、渲染器、场景、相机、UI、输入与主循环：
 
 ```c
 #include "microYoukai.h"
@@ -171,8 +193,28 @@ make demo            # 构建库 + Debug demo
 | `make help` | 列出目标 |
 
 `build.bat` / `build.sh` 不带参数时构建静态库 + 两种配置的 demo。
-Windows 上 demo 构建后会把运行期 DLL 复制到 `test/demo/bin/Debug` /
-`test/demo/bin/Release`，可原地运行。
+Windows 上 demo 构建后会将运行期 DLL 复制到 `test/demo/bin/Debug` /
+`test/demo/bin/Release`，可直接运行。
+
+### 质量门禁
+
+alpha4.0 的提交前检查：
+
+```bat
+win32sdk\MinGW\bin\mingw32-make.exe clean
+win32sdk\MinGW\bin\mingw32-make.exe demo-all -j4
+win32sdk\MinGW\bin\mingw32-make.exe autotest
+win32sdk\MinGW\bin\mingw32-make.exe selftest
+```
+
+要求：
+
+- Debug 与 Release 均无编译警告；
+- `autotest` 返回 0，且输出 `PASS (0 failures)`；
+- `selftest` 返回 0，且输出 `PASS (0 fail, 0 warn)`；
+- 运行期不出现 `[my_object]` 生命周期告警。
+
+测试分层与截图约定见 [docs/testing.md](docs/testing.md)。
 
 ### 作为静态库使用
 
@@ -182,7 +224,7 @@ Windows 上 demo 构建后会把运行期 DLL 复制到 `test/demo/bin/Debug` /
 #include "microYoukai.h"
 ```
 
-链接时把库放在 SDL 库之前（静态库的未解析符号由后面的 SDL 库补上）：
+链接时需将本库置于 SDL 库之前，静态库的未解析符号由后续 SDL 库提供：
 
 ```text
 -Iinclude -Llib/Debug -lmicroYoukai -lSDL2 -lSDL2_image -lSDL2_ttf \
@@ -194,12 +236,10 @@ Windows 上 demo 构建后会把运行期 DLL 复制到 `test/demo/bin/Debug` /
 ## 运行
 
 ```bat
-test\demo\bin\Debug\microYoukai.exe                  :: 一直运行，ESC / 关窗口退出
+test\demo\bin\Debug\microYoukai.exe                  :: 一直运行；开始菜单 ESC 退出
 test\demo\bin\Debug\microYoukai.exe --frames 300     :: 跑 300 帧后退出
 test\demo\bin\Debug\microYoukai.exe --shot out.png   :: 第二帧存 PNG
-test\demo\bin\Debug\microYoukai.exe --texture a.png  :: 用指定图片替换内置棋盘纹理
-test\demo\bin\Debug\microYoukai.exe --settings       :: 启动时直接打开设置菜单
-test\demo\bin\Debug\microYoukai.exe --autotest       :: 自动交互测试
+test\demo\bin\Debug\microYoukai.exe --autotest       :: 场景栈 + 合成事件测试
 test\demo\bin\Debug\microYoukai.exe --selftest       :: SDL/GL/图片/字体/音频加载自检
 ```
 
@@ -207,18 +247,16 @@ Demo 操作：
 
 | 输入 | 行为 |
 |---|---|
-| `W A S D` / 方向键 / 左摇杆 | 移动棋盘方块 |
-| 鼠标左键点三个色块 | 改变方块颜色 |
-| 拖动底部滑块 | 缩放方块 |
-| 右上角 UI `Reset` | 重置 |
-| 右上角 UI `Settings` | 打开像素 UI 设置菜单 |
-| 设置菜单 | Move speed / Player scale 滑块、Grid / Fullscreen 开关、Close |
-| `R` / 手柄 `Y` | 重置 |
+| `Enter` / `Start Game` | 用游戏世界替换开始菜单根场景 |
+| `W A S D` / 方向键 / 左摇杆 | 移动玩家、收集金币 |
+| `ESC` / 手柄 `Start` | 打开暂停 modal；再按一次恢复 |
+| `F3` | 开关 additive 调试层（并行更新/渲染） |
+| `R` / 手柄 `Y` | 重置玩家、金币、分数和相机 |
 | `C` | 开关相机跟随玩家 |
 | `Z` | 相机回到世界中心、1x、0° |
 | `+` / `-` 或鼠标滚轮 | 相机拉近/拉远（改变可见高度） |
 | `Q` / `E` | 相机滚转 |
-| `ESC` | 关闭设置菜单；菜单关闭时退出 |
+| 暂停菜单 | Resume / Main Menu / Quit |
 
 **OpenGL 2.0+ 是硬要求**。只有 1.1（Windows 自带的 GDI Generic）时渲染器会
 失败，Demo 弹出“缺少 OpenGL 2.0 显卡驱动”。Windows XP 需要显卡厂商的 XP 驱动。
@@ -236,7 +274,8 @@ microYoukai/
 ├── src/              引擎实现（编译进静态库，不含 main）
 ├── test/demo/        独立 demo 子项目：main.c + Makefile + README
 │   └── bin/          demo 可执行文件与运行期 DLL（按 Debug/Release 分目录）
-├── docs/             game.md / api.md / camera.md / my_object.md / events.md
+├── docs/             README / game / scene / api / camera / object / events / style / testing / versioning
+├── CHANGELOG.md      版本变更记录
 ├── win32sdk/         内置 MinGW 与 SDL2/SDL2_image/ttf/mixer/gettext
 ├── obj/              引擎中间文件（按 Debug/Release 分目录）
 ├── lib/              静态库 libmicroYoukai.a（按 Debug/Release 分目录）
@@ -247,14 +286,23 @@ microYoukai/
 
 ## 文档
 
+文档索引与编写规范见 [docs/README.md](docs/README.md) 和
+[docs/style.md](docs/style.md)。
+
 | 文档 | 内容 |
 |---|---|
-| [docs/game.md](docs/game.md) | **高层运行时**：`my_game` 默认对象、主循环、回调、相机跟随、额外 UI、手动步进 |
-| [docs/api.md](docs/api.md) | **用户 API 手册**：所有公开函数、所有权、捕获/冒泡、拾取缓存、手柄、屏幕文字、像素 UI、完整示例、FAQ |
-| [docs/camera.md](docs/camera.md) | **场景与相机**：`my_scene` / `my_camera` / `my_camera_view`、多机位、分屏/画中画、UI 与世界分离、坐标换算 |
-| [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机、与 Linux 内核的对照 |
-| [docs/events.md](docs/events.md) | 事件/输入的分层、派发规则、通知链、自动测试覆盖 |
-| [test/demo/README.md](test/demo/README.md) | demo 子项目的构建、链接方式和操作说明 |
+| [docs/README.md](docs/README.md) | 文档索引、阅读路径与维护规则 |
+| [docs/style.md](docs/style.md) | 代码注释、API 命名、Markdown 文档规范 |
+| [docs/game.md](docs/game.md) | 高层运行时：`my_game` 默认对象、场景栈、主循环、回调、相机跟随、额外 UI、手动步进 |
+| [docs/scene.md](docs/scene.md) | 场景栈：生命周期、根替换、modal/additive、输入屏障、延迟切换、demo 结构 |
+| [docs/api.md](docs/api.md) | 用户 API 手册：公开函数、所有权、事件、输入、UI、完整示例、FAQ |
+| [docs/camera.md](docs/camera.md) | 场景与相机：`my_scene`、`my_camera`、`my_camera_view`、多机位、分屏与坐标换算 |
+| [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机与内核对照 |
+| [docs/events.md](docs/events.md) | 事件与输入的分层、派发规则、通知链与测试覆盖 |
+| [docs/testing.md](docs/testing.md) | 构建矩阵、测试分层、质量门禁与截图约定 |
+| [docs/versioning.md](docs/versioning.md) | 版本号、兼容性策略与 alpha4.0 状态 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
+| [test/demo/README.md](test/demo/README.md) | demo 子项目的构建、链接方式与操作说明 |
 
 ## 底层写法（不用 my_game 时）
 
@@ -324,14 +372,21 @@ int main(int argc, char* argv[])
 
 ## 状态与边界
 
-当前实现覆盖“能玩的 2D demo”所需的最小闭环：窗口、渲染、场景/正交相机/
-多机位、纹理、事件（捕获/目标/冒泡）、键盘/鼠标/手柄输入、拾取缓存、
-TTF 屏幕文字、像素 UI 套件和世界空间控件。尚未实现：逐像素命中、文本
-输入/IME、震动/触摸板、音频封装、资源管理、场景序列化、动画、物理。
-每个对象一次 draw call，拾取缓存按场景版本整体重建；对象极多时需要更细
-的脏区域。详见
-[docs/api.md 第 17 节](docs/api.md#17-内部-api-与当前边界)。
+alpha4.0 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正交相机、纹理、
+事件捕获/目标/冒泡、键盘/鼠标/手柄输入、拾取缓存、TTF 屏幕文字、像素 UI
+以及世界空间控件。
+
+当前限制：
+
+- 单窗口、单线程；
+- 每个对象一次 draw call；
+- 拾取缓存按场景版本整体重建；
+- 无逐像素命中、文本输入/IME、震动/触摸板、音频封装、资源管理；
+- 无场景序列化、动画系统、物理系统；
+- 无离屏 FBO、场景纹理合成或可替换渲染管线。
+
+详细边界见 [docs/api.md 第 17 节](docs/api.md#17-内部-api-与当前边界)。
 
 ## 许可
 
-仓库目前没有附带 `LICENSE` 文件。
+仓库当前未附带 `LICENSE` 文件。

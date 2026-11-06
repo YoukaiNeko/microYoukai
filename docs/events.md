@@ -1,9 +1,16 @@
 # 事件与输入
 
-本文对应 `include/core/my_event.h`、`src/my_event.c`、`include/core/my_input.h`、`src/my_input.c`，
-以及它们在 `my_window` 里的 SDL 翻译层。
+> Version: alpha4.0
+> Status: alpha
 
-> 用户 API 手册见 [api.md](api.md)；返回文档索引 [README.md](../README.md)。
+本文对应以下模块：
+
+- `include/core/my_event.h`、`src/my_event.c`
+- `include/core/my_input.h`、`src/my_input.c`
+- `my_window` 中的 SDL 事件翻译层
+
+相关文档：用户 API 手册见 [api.md](api.md)；文档索引见
+[docs/README.md](README.md)。
 
 ## 1. 分层
 
@@ -59,7 +66,7 @@ struct my_event {
 - 事件是**值语义**：入队/合成时整体拷贝，`text` 也在结构体里，不存在借用指针。
 - 处理函数返回 `MY_EV_CONSUMED` 表示已处理，派发器会置 `MY_EVF_HANDLED` 并停止
   后续阶段；返回 `MY_EV_CONTINUE` 继续。
-- 阶段常量是 `CAPTURE=1`、`TARGET=2`、`BUBBLE=3`；业务应使用宏，不要写死数字。
+- 阶段常量是 `CAPTURE=1`、`TARGET=2`、`BUBBLE=3`；业务代码应使用宏，不得硬编码数值。
 
 ## 3. 派发规则
 
@@ -99,6 +106,12 @@ root ─→ ... ─→ parent ─→ target ─→ parent ─→ ... ─→ root
 它**不在捕获阶段处理**，所以焦点对象可以先消费 `ESC`；业务只要在更里层消费
 事件，就不会触发默认动作。
 
+场景演示里 `ESC` 是“暂停/恢复”，不是退出，所以 demo 在窗口上注册了一个
+高优先级的 `demo_escape_gate` 监听器消费 `ESC`；输入通知链仍然会先看到这次
+按键，场景 `update` 里的 `my_input_pressed("pause")` 照常工作。具体动作由
+当前场景决定（菜单退出 / 世界暂停 / 暂停恢复）。窗口右上角关闭按钮仍然走
+`MY_EV_QUIT`。
+
 ### 3.1 窗口 UI 与 scene 世界
 
 相机/场景把事件分成两棵独立的树：
@@ -120,6 +133,9 @@ root ─→ ... ─→ parent ─→ target ─→ parent ─→ ... ─→ root
 - view 对指针事件返回 `MY_EV_CONSUMED`，所以窗口 UI 不会重复处理；
 - 键盘/文字/手柄事件在相机 view 获得窗口焦点时转发给 scene，
   但返回 `MY_EV_CONTINUE`，让 `ESC` 等全局键继续冒泡到窗口；
+- 使用 `my_game` 时，view 的出口是场景栈路由器：从栈顶向下，additive 可以
+  消费后继续传给下层，modal 处停止；场景在 `enter/leave` 时按键状态由
+  `game_refresh_scene_states` 清理，避免切场景后卡住 hover/pressed；
 - scene 的 `focus/hover/pressed` 是独立的，不会和 UI 的焦点混在一起；
 - 窗口失焦 / 指针离开窗口时，view 的窗口 listener 会清掉 scene 的
   hover/pressed，避免拖拽卡死。
@@ -230,14 +246,14 @@ int hit  = my_input_pressed(in, "jump");
 
 场景：
 
-- 玩家：棋盘贴图方块，`WASD` / 方向键 / 左摇杆移动，点击时打印日志并拿焦点；
-- 三个按钮：鼠标悬停变亮、按下变暗、完整点击后改变玩家颜色（实例监听器）；
-- 滑块：拖动修改玩家缩放；拖动使用指针捕获，移出轨道仍然跟手；
-- 屏幕左上角是像素 UI 面板 + TTF 标签，显示操作提示、点击数和缩放值；
-- 右上角是像素 UI 的 `Reset` 和 `Settings` 按钮（锚定右边，resize 后仍贴边）；
-- `Settings` 打开第二层模态设置菜单：Move speed / Player scale 滑块、
-  Grid / Fullscreen 开关、Close；`ESC`/背景点击/Close 关闭，不影响主窗口；
-- `R` / 手柄 `Y` 重置，`ESC` 在菜单关闭时退出。
+- 开始菜单是初始根场景；`Start Game` / `Enter` 用游戏世界替换根；
+- 游戏世界：玩家、金币、HUD；`WASD` / 方向键 / 左摇杆移动；
+- `ESC` / 手柄 `Start` 打开 `MODAL` 暂停场景：世界停止 update 和输入，
+  但仍然渲染；场景根监听器消费 `ESC`，避免窗口默认关闭；
+- `F3` 打开 `ADDITIVE` 调试层：世界和调试层并行 update/渲染，输入从栈顶
+  向下派发；
+- 暂停菜单的 `Main Menu` 从 modal 上替换整个栈，验证 leave 顺序；
+- UI 分为菜单/HUD/暂停三个屏幕根，由场景 `enter/leave` 显示/隐藏。
 
 ## 9. 自动测试
 
@@ -245,27 +261,20 @@ int hit  = my_input_pressed(in, "jump");
 test\demo\bin\Debug\microYoukai.exe --autotest
 ```
 
-用 `SDL_PushEvent` 注入鼠标/键盘/手柄事件，覆盖：
+用 `SDL_PushEvent` 注入鼠标/键盘事件，覆盖：
 
-- hover 进入/离开；
-- 按下/抬起算点击，拖出后抬起不算点击；
-- 按钮监听器改玩家颜色、焦点转移；
-- `D` 键映射到 `move_x`、边沿/持续状态、玩家实际移动；
-- 滑块拖动（指针捕获）与释放；
-- 点击玩家拿焦点、实例监听器触发；
-- 捕获监听器先于目标执行、阶段标志正确，消费后目标不执行；
-- 拾取缓存复用、对象移动后失效；
-- 左摇杆轴映射、手柄 `Y` 的按下/松开边沿；
-- 像素 UI 按钮点击、UI 滑块拖动（像素矩形命中 + 指针捕获）；
-- 相机 view 坐标换算后仍能点中世界按钮；相机移动时 UI 按钮位置不变；
-- 旋转/缩放相机的像素↔世界往返；第二个 camera view 的独立矩形；
-- 设置菜单打开、速度/缩放滑块、Grid 开关、Fullscreen 进入/退出、ESC 关闭、
-  Close 按钮；
-- HUD/UI 文本成功渲染出纹理（有字体时）；
-- 焦点对象销毁后弱引用清空；
-- ESC 请求关闭、队列无丢弃。
+- 场景生命周期：enter/update/pause/resume/leave、幂等、暂停跳过 update；
+- 非法 push/pop、NORMAL 模式、重复 push、替换活动根；
+- 根场景延迟替换；替换前旧场景仍可用；替换后 UI/view 重新绑定；
+- modal 暂停下层 update、输入屏障、下层仍渲染；
+- 两个 modal 叠加时的暂停区和输入屏障；
+- additive 并行 update、输入从栈顶向下、消费后停止；
+- F3/ESC 真实按键路径、暂停菜单按钮、`Main Menu` 全栈替换；
+- 玩家移动、相机跟随、场景重启、截图；
+- 窗口事件无丢弃。
 
-最后存一张 `obj/autotest.png`，退出码非 0 表示有失败。
+截图：`obj/scene-menu.png`、`scene-world.png`、`scene-modal.png`、
+`scene-additive.png`。退出码非 0 表示有失败。
 
 ## 10. 已知限制
 

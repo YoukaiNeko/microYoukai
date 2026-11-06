@@ -58,8 +58,9 @@ endif
 # -----------------------------------------------------------------------------
 PROJDIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 
-APP    := microYoukai
-SRCDIR := src
+APP         := microYoukai
+APP_VERSION := alpha4.0
+SRCDIR      := src
 INCDIR := include
 OBJDIR := obj
 LIBDIR := lib
@@ -266,7 +267,7 @@ install uninstall:
 endif
 
 help:
-	@echo microYoukai build targets
+	@echo microYoukai build targets ($(APP_VERSION))
 	@echo   all          build Debug and Release static libraries
 	@echo   debug        lib/Debug/lib$(APP).a
 	@echo   release      lib/Release/lib$(APP).a

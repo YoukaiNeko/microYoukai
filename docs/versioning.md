@@ -1,0 +1,99 @@
+# 版本与兼容性
+
+## 1. 当前版本
+
+```text
+Version: alpha4.0
+Status:  alpha
+Number:  0x00040000
+```
+
+公共定义位于 [`include/core/my_version.h`](../include/core/my_version.h)。
+
+```c
+#define MY_VERSION_MAJOR  4
+#define MY_VERSION_MINOR  0
+#define MY_VERSION_PATCH  0
+#define MY_VERSION_STATUS "alpha"
+#define MY_VERSION_STRING "alpha4.0"
+#define MY_VERSION_NUMBER 0x00040000
+```
+
+运行时查询：
+
+```c
+const char* my_version_string(void);
+unsigned int my_version_number(void);
+```
+
+## 2. 版本字段语义
+
+| 字段 | 含义 | 当前值 |
+|---|---|---|
+| major | 不兼容 API 或架构变更 | 4 |
+| minor | 向后兼容的功能新增 | 0 |
+| patch | 向后兼容的修复 | 0 |
+| status | 发布阶段 | alpha |
+
+`MY_VERSION_NUMBER` 的编码为：
+
+```text
+0xMMmmpp
+  MM = major
+  mm = minor
+  pp = patch
+```
+
+## 3. alpha 阶段约定
+
+alpha4.0 为 alpha 版本，允许以下变更：
+
+- 公共 API 可能重命名或删除；
+- 行为语义可能调整；
+- ABI 不保证稳定；
+- 文档中的 `Current limitation` 可能在后续版本变化。
+
+alpha 阶段的兼容性要求：
+
+1. 已记录在 CHANGELOG 的破坏性变更必须说明迁移方式；
+2. 公共头文件中的已删除函数不得继续出现在示例中；
+3. 对象所有权变更必须更新 `docs/api.md` 与相关模块文档；
+4. 新增公开 API 必须有注释、测试和文档。
+
+## 4. 兼容性基线
+
+| 项目 | 基线 |
+|---|---|
+| C 标准 | GNU C11 (`-std=gnu11`) |
+| 图形 | OpenGL 2.0+ / GLSL 1.10 |
+| 平台 | Windows XP+，POSIX |
+| 窗口 | 单窗口、单线程 |
+| 输入 | SDL2 键盘、鼠标、GameController |
+| 字体 | SDL2_ttf |
+| 图像 | SDL2_image |
+
+不支持的目标：
+
+- OpenGL 1.1 / GDI Generic；
+- 多窗口；
+- 多线程渲染；
+- 离屏 FBO 与可替换渲染管线（Current limitation）。
+
+## 5. 发布检查清单
+
+发布新版本前：
+
+1. 更新 `MY_VERSION_MAJOR/MINOR/PATCH/STATUS/STRING`；
+2. 更新 `README.md` 的版本与状态；
+3. 更新 `docs/README.md` 的版本；
+4. 更新 `CHANGELOG.md`；
+5. 执行 `docs/testing.md` 的全部质量门禁；
+6. 确认公共头文件可独立编译；
+7. 确认无运行期生命周期告警；
+8. 确认示例中的函数名与当前 API 一致。
+
+## 6. 版本历史
+
+| 版本 | 日期 | 说明 |
+|---|---|---|
+| alpha4.0 | 2026-11-06 | 场景栈、生命周期、场景 Demo、文档规范、版本 API |

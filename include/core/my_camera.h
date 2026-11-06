@@ -1,5 +1,5 @@
 /* ===========================================================================
- * include/core/my_camera.h —— my_camera：虚拟世界里的 2D 正交机位
+ * include/core/my_camera.h - my_camera：虚拟世界中的 2D 正交机位
  *
  * 继承：my_game_obj -> my_object（首成员，偏移 0）。
  *
@@ -8,23 +8,24 @@
  *   - base.rz 是相机滚转角，逆时针为正，单位度；
  *   - view_height 是可见高度（米），宽度由显示区域宽高比推导：
  *         view_width = view_height * pixel_width / pixel_height
- *     所以同一台相机放在 4:3 和 16:9 的 view 里，高度不变、横向看到的更多；
- *   - view_height 越小 = 拉近，越大 = 拉远。
+ *     因此同一台相机用于 4:3 与 16:9 的 view 时，高度不变，横向可见范围
+ *     变化；
+ *   - view_height 越小表示拉近，越大表示拉远。
  *
  * 相机不属于窗口场景树：它是虚拟世界的机位，屏幕上的显示矩形由
  * my_camera_view（UI 控件）负责。一个相机可以被多个 view 同时显示。
  *
  * 坐标换算：
  *   世界 -> 相机局部（view）：以相机中心为原点、单位米、已反向旋转；
- *   再由 my_camera_view 按像素矩形映射到屏幕。相机本身不知道窗口，所以
- *   world_to_view / view_to_world 不需要窗口参数。
+ *   再由 my_camera_view 按像素矩形映射到屏幕。相机不依赖窗口，因此
+ *   world_to_view 与 view_to_world 不需要窗口参数。
  *
  * 跟随：
- *   - target 是强引用，相机活着时目标不会被释放；
+ *   - target 是强引用；相机存在期间，目标不会被释放；
  *   - follow_speed 是平滑速度，0 = 立即吸附；
  *   - deadzone_w/h 是中心死区（米），目标在死区内时相机不动；
- *   - 边界是**相机中心边界**，不是“可见矩形边界”；这样与 view 的
- *     宽高比无关，多机位共享同一台相机时行为一致。
+ *   - 边界表示**相机中心边界**，并非可见矩形边界；因此与 view 的宽高比
+ *     无关，多机位共享同一台相机时行为一致。
  * =========================================================================== */
 #ifndef MICRO_YOUKAI_MY_CAMERA_H
 #define MICRO_YOUKAI_MY_CAMERA_H

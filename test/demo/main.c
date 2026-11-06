@@ -1,25 +1,24 @@
 /* ===========================================================================
- * test/demo/main.c —— 演示程序入口（静态库的消费者）
+ * test/demo/main.c - 场景栈演示、库自检与自动测试
  *
- * 默认：交互 demo（移动方块、按钮、滑块、输入映射、事件冒泡）。
- * 窗口/渲染器/scene/camera/UI/输入和主循环由库的 my_game 负责。
- * --selftest：库加载冒烟测试（SDL2 / image / ttf / mixer / OpenGL / gettext）。
- * --autotest：用合成事件跑一遍点击/拖动/按键，不需要人操作。
+ * 交互 demo 包含四个场景：
+ *   - 开始菜单（根场景）
+ *   - 游戏世界（替换根场景）
+ *   - 暂停菜单（MODAL：暂停下层更新与输入，继续渲染下层）
+ *   - 调试层（ADDITIVE：与游戏世界并行更新、渲染与接收事件）
+ *
+ * UI 使用屏幕空间，与世界树分离。场景 enter/leave 回调负责显示或隐藏各自
+ * 的 UI。
  *
  * 用法：
- *   microYoukai.exe                 一直运行，ESC / 关窗口退出
- *   microYoukai.exe --frames 300    跑指定帧数后自动退出（脚本/截图用）
- *   microYoukai.exe --frames 600    指定帧数
- *   microYoukai.exe --shot out.png  第二帧存成 PNG（调试用）
- *   microYoukai.exe --texture a.png 用指定图片代替内置棋盘纹理
- *   microYoukai.exe --settings      启动时直接打开设置菜单
- *   microYoukai.exe --autotest      自动交互测试（不点鼠标）
- *   microYoukai.exe --selftest      库自检
+ *   microYoukai.exe                 持续运行；开始菜单按 ESC 退出
+ *   microYoukai.exe --frames 300    运行指定帧数后退出
+ *   microYoukai.exe --shot out.png  第二帧保存为 PNG
+ *   microYoukai.exe --autotest      场景与合成事件自动测试
+ *   microYoukai.exe --selftest      SDL、图像、字体与音频加载自检
  *
- * 要求 OpenGL 2.0+（有 GLSL）。只有 1.1 软件实现时会打印
- * "OpenGL 2.0+ is required ... Install or update the graphics driver."
- *
- * 注意：Release 版用 -mwindows 链接，没有控制台；要看输出请用 Debug 版。
+ * Release 版本使用 -mwindows 链接，不提供控制台输出；调试输出请使用 Debug
+ * 版本。
  * =========================================================================== */
 #include "microYoukai.h"
 
@@ -39,9 +38,8 @@
 
 #define WIN_PIXEL_W 800
 #define WIN_PIXEL_H 600
-#define DEFAULT_FRAMES 0        /* 0 = 一直运行，直到 ESC / 关窗口 */
+#define DEFAULT_FRAMES 0
 
-/* 虚拟世界的尺寸；相机默认可见高度 9.6m，800x600 下正好 12.8 x 9.6 */
 #define DEMO_WORLD_W 12.8
 #define DEMO_WORLD_H 9.6
 
@@ -72,9 +70,7 @@ static void print_library_versions(void) {
     const SDL_version* mv;
 
     SDL_GetVersion(&v);
-    check("SDL2", "");
-    printf("       linked version   %d.%d.%d\n", v.major, v.minor, v.patch);
-
+    printf("       SDL2             %d.%d.%d\n", v.major, v.minor, v.patch);
     iv = IMG_Linked_Version();
     if (iv != NULL) {
         printf("       SDL2_image       %d.%d.%d\n", iv->major, iv->minor, iv->patch);
@@ -87,7 +83,6 @@ static void print_library_versions(void) {
     if (mv != NULL) {
         printf("       SDL2_mixer       %d.%d.%d\n", mv->major, mv->minor, mv->patch);
     }
-
     printf("       platform         %s\n", SDL_GetPlatform());
     printf("       cpu / ram        %d core / %d MB\n",
            SDL_GetCPUCount(), SDL_GetSystemRAM());
@@ -133,19 +128,35 @@ static int test_image(void) {
     return 1;
 }
 
-static int test_ttf(void) {
+static const char* find_font_path(void) {
     static const char* candidates[] = {
         "C:/Windows/Fonts/arial.ttf",
         "C:/Windows/Fonts/tahoma.ttf",
         "C:/Windows/Fonts/verdana.ttf",
         "C:/Windows/Fonts/simsun.ttc",
         "C:/Windows/Fonts/msyh.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         NULL
     };
+    int i;
+
+    for (i = 0; candidates[i] != NULL; i++) {
+        FILE* file = fopen(candidates[i], "rb");
+
+        if (file != NULL) {
+            fclose(file);
+            return candidates[i];
+        }
+    }
+    return NULL;
+}
+
+static int test_ttf(void) {
     TTF_Font* font = NULL;
     SDL_Surface* text;
     SDL_Color white = { 255, 255, 255, 255 };
-    int i;
+    const char* path;
     char detail[256];
 
     if (TTF_Init() != 0) {
@@ -153,8 +164,9 @@ static int test_ttf(void) {
         return 0;
     }
 
-    for (i = 0; candidates[i] != NULL && font == NULL; i++) {
-        font = TTF_OpenFont(candidates[i], 24);
+    path = find_font_path();
+    if (path != NULL) {
+        font = TTF_OpenFont(path, 24);
     }
     if (font == NULL) {
         warn("SDL2_ttf", "TTF_Init ok, but no system font found (render skipped)");
@@ -247,7 +259,7 @@ static int run_selftest(void) {
     SDL_GLContext gl = NULL;
     int i;
 
-    printf("=== microYoukai smoke test ===\n");
+    printf("=== microYoukai smoke test (%s) ===\n", MY_VERSION_STRING);
 
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         fail("SDL_Init(VIDEO)", SDL_GetError());
@@ -286,15 +298,10 @@ static int run_selftest(void) {
     test_i18n();
 
     if (gl != NULL) {
-        int quit = 0;
-
-        for (i = 0; i < 3 && !quit; i++) {
+        for (i = 0; i < 3; i++) {
             SDL_Event e;
 
             while (SDL_PollEvent(&e)) {
-                if (e.type == SDL_QUIT) {
-                    quit = 1;
-                }
             }
             glClearColor(0.10f, 0.20f, 0.35f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
@@ -323,61 +330,371 @@ static int run_selftest(void) {
 }
 
 /* ==========================================================================
- * 二、交互演示（默认）
- *
- * 控件：三个按钮 + 一个滑块 + 一个可移动/可点击的玩家方块。
- * 事件：按钮/滑块走 ops->event；玩家用实例监听器；键盘走输入映射。
+ * 二、场景演示
  * ========================================================================== */
-typedef struct demo_scene demo_scene;
+typedef struct demo_app demo_app;
 
-struct demo_scene {
+struct demo_app {
     my_game* game;
     my_window* window;
     my_renderer* renderer;
     my_input* input;
-
-    /* 虚拟世界与窗口分离：world 不在 window 场景树里 */
-    my_scene* world;
     my_camera* camera;
-    my_camera_view* camera_view;
-    int camera_following;
+    my_camera_view* view;
 
+    my_font* font;
+    my_font* font_big;
+    my_listener* resize_listener;
+    my_listener* escape_listener;
+
+    /* 屏幕空间 UI 根：primary 里的 camera_view 始终可见 */
+    my_ui* menu_ui;
+    my_ui* hud_ui;
+    my_ui* pause_ui;
+    my_ui_panel* menu_backdrop;
+    my_ui_panel* pause_backdrop;
+    my_ui_panel* pause_dialog;
+    my_ui_label* menu_title;
+    my_ui_label* menu_subtitle;
+    my_ui_label* hud_help;
+    my_ui_label* hud_status;
+    my_ui_label* pause_title;
+    my_ui_label* pause_hint;
+    my_ui_button* menu_start;
+    my_ui_button* menu_quit;
+    my_ui_button* hud_pause;
+    my_ui_button* pause_resume;
+    my_ui_button* pause_menu;
+    my_ui_button* pause_quit;
+
+    /* 场景；栈拥有它们，app 只做弱引用 */
+    my_scene* menu_scene;
+    my_scene* play_scene;
+    my_scene* pause_scene;
+    my_scene* debug_scene;
+
+    my_game_obj* menu_orbs[3];
     my_game_obj* player;
-    my_button* buttons[3];
-    my_slider* slider;
+    my_game_obj* coins[5];
 
-    my_ui* ui;
-    my_ui_panel* ui_panel;
-    my_ui_label* ui_help;
-    my_ui_label* ui_status;
-    my_ui_button* ui_reset;
-    my_ui_button* ui_settings;
-
-    my_ui* settings_ui;
-    my_ui_panel* settings_backdrop;
-    my_ui_panel* settings_dialog;
-    my_ui_label* settings_title;
-    my_ui_label* settings_speed_label;
-    my_ui_label* settings_scale_label;
-    my_ui_slider* settings_speed;
-    my_ui_slider* settings_scale;
-    my_ui_button* settings_grid;
-    my_ui_button* settings_fullscreen;
-    my_ui_button* settings_close;
-    int settings_open;
+    int score;
+    int player_clicks;
     int show_grid;
-    int fullscreen_on;
-
+    int camera_following;
+    int overlay_on;
+    int game_paused;
+    double menu_time;
     unsigned int hud_tick;
+    unsigned int hud_last_score;
     unsigned int hud_last_clicks;
-    double hud_last_scale;
-    double move_speed;
-
-    unsigned int player_clicks;
     const char* shot_path;
 };
 
-/* 64x64 棋盘 + 左上角红块：同时验证纹理方向、UV 子矩形、翻转 */
+static const my_scene_ops g_play_ops;
+
+static void demo_layout_ui(demo_app* app);
+static void demo_refresh_hud(demo_app* app);
+static void demo_start_game(demo_app* app);
+static void demo_pause_game(demo_app* app);
+static void demo_resume_game(demo_app* app);
+static void demo_return_to_menu(demo_app* app);
+static void demo_quit_game(demo_app* app);
+static void demo_toggle_debug(demo_app* app);
+
+/* --------------------------------------------------------------------------
+ * UI 工具
+ * -------------------------------------------------------------------------- */
+static void demo_set_ui_visible(my_ui* ui, int visible) {
+    if (my_ui_valid(ui)) {
+        my_game_obj_set_visible(&ui->base, visible != 0);
+    }
+}
+
+static void demo_fill_backdrop(my_ui_panel* panel, my_window* window) {
+    if (panel == NULL || !my_window_valid(window)) {
+        return;
+    }
+    my_ui_widget_set_rect(&panel->base, 0.0, 0.0,
+                          (double)window->pixel_width,
+                          (double)window->pixel_height);
+    my_ui_widget_set_anchor(&panel->base, 0.0, 0.0);
+}
+
+static void demo_layout_ui(demo_app* app) {
+    double width;
+    double height;
+    double left;
+    double top;
+
+    if (app == NULL || !my_window_valid(app->window)) {
+        return;
+    }
+    width = (double)app->window->pixel_width;
+    height = (double)app->window->pixel_height;
+
+    demo_fill_backdrop(app->menu_backdrop, app->window);
+    demo_fill_backdrop(app->pause_backdrop, app->window);
+
+    left = (width - 380.0) * 0.5;
+    top = (height - 280.0) * 0.5;
+    if (left < 0.0) left = 0.0;
+    if (top < 0.0) top = 0.0;
+
+    if (app->pause_dialog != NULL) {
+        my_ui_widget_set_rect(&app->pause_dialog->base, left, top, 380.0, 280.0);
+        my_ui_widget_set_anchor(&app->pause_dialog->base, 0.0, 0.0);
+    }
+    if (app->pause_title != NULL) {
+        my_ui_widget_set_rect(&app->pause_title->base, 0.0, top + 22.0, 0.0, 0.0);
+        my_ui_widget_set_anchor(&app->pause_title->base, 0.5, 0.0);
+    }
+    if (app->pause_hint != NULL) {
+        my_ui_widget_set_rect(&app->pause_hint->base, 0.0, top + 68.0, 0.0, 0.0);
+        my_ui_widget_set_anchor(&app->pause_hint->base, 0.5, 0.0);
+    }
+    if (app->pause_resume != NULL) {
+        my_ui_widget_set_rect(&app->pause_resume->base, left + 90.0, top + 112.0,
+                              200.0, 40.0);
+        my_ui_widget_set_anchor(&app->pause_resume->base, 0.0, 0.0);
+    }
+    if (app->pause_menu != NULL) {
+        my_ui_widget_set_rect(&app->pause_menu->base, left + 90.0, top + 164.0,
+                              200.0, 40.0);
+        my_ui_widget_set_anchor(&app->pause_menu->base, 0.0, 0.0);
+    }
+    if (app->pause_quit != NULL) {
+        my_ui_widget_set_rect(&app->pause_quit->base, left + 90.0, top + 216.0,
+                              200.0, 40.0);
+        my_ui_widget_set_anchor(&app->pause_quit->base, 0.0, 0.0);
+    }
+
+    my_ui_update(app->menu_ui);
+    my_ui_update(app->hud_ui);
+    my_ui_update(app->pause_ui);
+}
+
+static int demo_window_event(my_object* self, my_event* ev, void* userdata) {
+    demo_app* app = (demo_app*)userdata;
+
+    (void)self;
+    if (app != NULL && ev->type == MY_EV_RESIZE) {
+        demo_layout_ui(app);
+    }
+    return MY_EV_CONTINUE;
+}
+
+/* --------------------------------------------------------------------------
+ * UI 点击回调
+ * -------------------------------------------------------------------------- */
+static int on_menu_start(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_start_game((demo_app*)userdata);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int on_menu_quit(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_quit_game((demo_app*)userdata);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int on_hud_pause(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_pause_game((demo_app*)userdata);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int on_pause_resume(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_resume_game((demo_app*)userdata);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int on_pause_menu(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_return_to_menu((demo_app*)userdata);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int on_pause_quit(my_object* self, my_event* ev, void* userdata) {
+    (void)self;
+    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
+        demo_quit_game((demo_app*)userdata);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+/* --------------------------------------------------------------------------
+ * UI 构造
+ * -------------------------------------------------------------------------- */
+static my_ui_button* demo_make_button(my_ui* ui, double x, double y,
+                                      double w, double h, my_font* font,
+                                      const char* text, double r, double g,
+                                      double b) {
+    my_ui_button* button = my_ui_button_new(ui, x, y, w, h, font, text, r, g, b);
+
+    if (button != NULL) {
+        my_ui_widget_set_anchor(&button->base, 0.5, 0.5);
+    }
+    return button;
+}
+
+static int demo_build_ui(demo_app* app) {
+    my_window* window = app->window;
+    my_font* font = app->font;
+    my_font* big = app->font_big != NULL ? app->font_big : app->font;
+
+    app->menu_ui = my_game_create_ui(app->game);
+    app->hud_ui = my_game_create_ui(app->game);
+    app->pause_ui = my_game_create_ui(app->game);
+    if (app->menu_ui == NULL || app->hud_ui == NULL || app->pause_ui == NULL) {
+        return 0;
+    }
+
+    my_game_obj_set_z(&app->menu_ui->base, 1100.0);
+    my_game_obj_set_z(&app->hud_ui->base, 1200.0);
+    my_game_obj_set_z(&app->pause_ui->base, 1300.0);
+
+    demo_set_ui_visible(app->hud_ui, 0);
+    demo_set_ui_visible(app->pause_ui, 0);
+
+    /* ---- 开始菜单 ---- */
+    app->menu_backdrop = my_ui_panel_new(app->menu_ui, 0.0, 0.0,
+                                         (double)window->pixel_width,
+                                         (double)window->pixel_height,
+                                         0.04, 0.06, 0.10, 0.86);
+    if (app->menu_backdrop == NULL) {
+        return 0;
+    }
+    my_game_obj_set_pickable(&app->menu_backdrop->base.base, 1);
+    if (big != NULL) {
+        app->menu_title = my_ui_label_new(app->menu_ui, big, "microYoukai",
+                                           0.0, 0.0);
+        if (app->menu_title != NULL) {
+            my_ui_widget_set_rect(&app->menu_title->base, 0.0, -92.0, 0.0, 0.0);
+            my_ui_widget_set_anchor(&app->menu_title->base, 0.5, 0.5);
+            my_ui_label_set_color(app->menu_title, 0.96, 0.97, 1.0, 1.0);
+        }
+        app->menu_subtitle = my_ui_label_new(
+            app->menu_ui, font, "start menu -> world -> modal / additive scenes",
+            0.0, 0.0);
+        if (app->menu_subtitle != NULL) {
+            my_ui_widget_set_rect(&app->menu_subtitle->base, 0.0, -45.0, 0.0, 0.0);
+            my_ui_widget_set_anchor(&app->menu_subtitle->base, 0.5, 0.5);
+            my_ui_label_set_color(app->menu_subtitle, 0.72, 0.80, 0.92, 1.0);
+        }
+    }
+
+    app->menu_start = demo_make_button(app->menu_ui, 0.0, 45.0, 220.0, 44.0,
+                                       font, "Start Game", 0.24, 0.56, 0.82);
+    app->menu_quit = demo_make_button(app->menu_ui, 0.0, 103.0, 220.0, 44.0,
+                                      font, "Quit", 0.42, 0.44, 0.52);
+    if (app->menu_start == NULL || app->menu_quit == NULL) {
+        return 0;
+    }
+    (void)my_object_listen(&app->menu_start->base.base.base,
+                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                           on_menu_start, app);
+    (void)my_object_listen(&app->menu_quit->base.base.base,
+                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                           on_menu_quit, app);
+
+    /* ---- HUD ---- */
+    if (font != NULL) {
+        app->hud_help = my_ui_label_new(
+            app->hud_ui, font,
+            "WASD move | ESC pause | F3 debug layer | C follow | R reset", 12.0, 10.0);
+        app->hud_status = my_ui_label_new(app->hud_ui, font, "Score 0/5", 12.0, 34.0);
+        if (app->hud_help != NULL) {
+            my_ui_label_set_color(app->hud_help, 0.82, 0.88, 0.96, 1.0);
+        }
+        if (app->hud_status != NULL) {
+            my_ui_label_set_color(app->hud_status, 0.98, 0.84, 0.42, 1.0);
+        }
+    }
+    app->hud_pause = my_ui_button_new(app->hud_ui, -12.0, 10.0, 110.0, 34.0,
+                                      font, "Pause", 0.36, 0.42, 0.56);
+    if (app->hud_pause == NULL) {
+        return 0;
+    }
+    my_ui_widget_set_anchor(&app->hud_pause->base, 1.0, 0.0);
+    (void)my_object_listen(&app->hud_pause->base.base.base,
+                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                           on_hud_pause, app);
+
+    /* ---- 暂停菜单 ---- */
+    app->pause_backdrop = my_ui_panel_new(app->pause_ui, 0.0, 0.0,
+                                          (double)window->pixel_width,
+                                          (double)window->pixel_height,
+                                          0.01, 0.02, 0.04, 0.62);
+    if (app->pause_backdrop == NULL) {
+        return 0;
+    }
+    my_game_obj_set_pickable(&app->pause_backdrop->base.base, 1);
+    app->pause_dialog = my_ui_panel_new(app->pause_ui, 0.0, 0.0, 380.0, 280.0,
+                                        0.10, 0.12, 0.17, 0.97);
+    if (app->pause_dialog == NULL) {
+        return 0;
+    }
+    my_game_obj_set_z(&app->pause_dialog->base.base, 0.5);
+
+    if (big != NULL) {
+        app->pause_title = my_ui_label_new(app->pause_ui, big, "Paused", 0.0, 0.0);
+        if (app->pause_title != NULL) {
+            my_ui_label_set_color(app->pause_title, 0.96, 0.97, 1.0, 1.0);
+        }
+    }
+    if (font != NULL) {
+        app->pause_hint = my_ui_label_new(app->pause_ui, font,
+                                          "modal scene: world is frozen and input-blocked",
+                                          0.0, 0.0);
+        if (app->pause_hint != NULL) {
+            my_ui_label_set_color(app->pause_hint, 0.72, 0.80, 0.92, 1.0);
+        }
+    }
+    app->pause_resume = my_ui_button_new(app->pause_ui, 0.0, 0.0, 200.0, 40.0,
+                                         font, "Resume", 0.24, 0.56, 0.82);
+    app->pause_menu = my_ui_button_new(app->pause_ui, 0.0, 0.0, 200.0, 40.0,
+                                       font, "Main Menu", 0.34, 0.44, 0.62);
+    app->pause_quit = my_ui_button_new(app->pause_ui, 0.0, 0.0, 200.0, 40.0,
+                                       font, "Quit", 0.42, 0.44, 0.52);
+    if (app->pause_resume == NULL || app->pause_menu == NULL ||
+        app->pause_quit == NULL) {
+        return 0;
+    }
+    (void)my_object_listen(&app->pause_resume->base.base.base,
+                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                           on_pause_resume, app);
+    (void)my_object_listen(&app->pause_menu->base.base.base,
+                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                           on_pause_menu, app);
+    (void)my_object_listen(&app->pause_quit->base.base.base,
+                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
+                           on_pause_quit, app);
+
+    demo_layout_ui(app);
+    return 1;
+}
+
+/* --------------------------------------------------------------------------
+ * 场景内容
+ * -------------------------------------------------------------------------- */
 static my_texture* make_demo_texture(void) {
     SDL_Surface* surface;
     my_texture* texture;
@@ -391,18 +708,19 @@ static my_texture* make_demo_texture(void) {
 
     SDL_LockSurface(surface);
     for (y = 0; y < 64; y++) {
-        Uint32* row = (Uint32*)((Uint8*)surface->pixels + (size_t)y * surface->pitch);
+        Uint32* row = (Uint32*)((Uint8*)surface->pixels +
+                                (size_t)y * surface->pitch);
         for (x = 0; x < 64; x++) {
             int checker = ((x / 8) + (y / 8)) & 1;
-            Uint8 v = checker ? 220u : 70u;
+            Uint8 v = checker ? 220u : 78u;
             Uint8 r = v;
             Uint8 g = v;
             Uint8 b = v;
 
-            if (x < 16 && y < 16) {             /* 图片左上角的红块 */
-                r = 230u;
-                g = 70u;
-                b = 60u;
+            if (x < 16 && y < 16) {
+                r = 236u;
+                g = 84u;
+                b = 64u;
             }
             row[x] = SDL_MapRGBA(surface->format, r, g, b, 255u);
         }
@@ -414,927 +732,918 @@ static my_texture* make_demo_texture(void) {
     return texture;
 }
 
-/* 米制网格 + 坐标轴：由库的 camera_view 工具绘制，只覆盖当前可见范围 */
-static void demo_draw_grid(my_camera_view* view, my_renderer* renderer) {
-    my_camera_view_draw_grid(view, renderer, 1.0, 0.18, 0.20, 0.24, 1.0);
-    my_camera_view_draw_axes(view, renderer);
-}
-
-/* my_game 的 world pass：在 scene 子对象之前画背景网格 */
-static void demo_world_draw(my_game* game, my_renderer* renderer, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    (void)game;
-    if (scene != NULL && scene->show_grid && scene->camera_view != NULL) {
-        demo_draw_grid(scene->camera_view, renderer);
-    }
-}
-
-/* my_game 在 present 之前回调：只有正常跑 demo 时才需要截图 */
-static void demo_before_present(my_game* game, my_renderer* renderer,
-                                void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    if (scene == NULL || scene->shot_path == NULL ||
-        my_game_frame_count(game) != 1) {
+static void demo_camera_reset(demo_app* app) {
+    if (app == NULL || !my_camera_valid(app->camera)) {
         return;
     }
-    if (my_renderer_screenshot(renderer, scene->shot_path) == MY_OK) {
-        printf("[demo] screenshot: %s\n", scene->shot_path);
-    } else {
-        printf("[demo] screenshot failed: %s\n", SDL_GetError());
-    }
-    scene->shot_path = NULL;
+    my_camera_clear_follow(app->camera);
+    my_camera_set_position(app->camera, DEMO_WORLD_W * 0.5, DEMO_WORLD_H * 0.5);
+    my_camera_set_rotation(app->camera, 0.0);
+    my_camera_set_view_height(app->camera, my_window_view_height(app->window));
+    app->camera_following = 0;
 }
 
-/* 玩家方块：实例监听器（不是派生类型）演示 */
-static int player_events(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
+static void demo_reset_game(demo_app* app) {
+    static const double coin_x[5] = { 3.0, 5.8, 8.8, 10.5, 6.2 };
+    static const double coin_y[5] = { 7.2, 6.0, 7.4, 4.5, 3.5 };
+    int i;
 
-    (void)self;
-    if (ev->type == MY_EV_MOUSE_ENTER) {
-        my_game_obj_set_alpha(scene->player, 0.80);
-        return MY_EV_CONSUMED;
-    }
-    if (ev->type == MY_EV_MOUSE_LEAVE) {
-        my_game_obj_set_alpha(scene->player, 1.0);
-        return MY_EV_CONSUMED;
-    }
-    if (ev->type == MY_EV_MOUSE_DOWN && ev->button == 1) {
-        scene->player_clicks++;
-        printf("[demo] player clicked (%u), focus is player\n", scene->player_clicks);
-        return MY_EV_CONSUMED;
-    }
-    return MY_EV_CONTINUE;
-}
-
-/* 按钮点击：ops->event 已经置了 MY_EVF_CLICKED，监听器只做业务 */
-static int button_events(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-    my_game_obj* game;
-    my_button* button;
-
-    if (ev->type != MY_EV_MOUSE_UP || (ev->flags & MY_EVF_CLICKED) == 0) {
-        return MY_EV_CONTINUE;
-    }
-
-    game = MY_CONTAINER_OF(self, my_game_obj, base);
-    button = MY_CONTAINER_OF(game, my_button, base);
-    my_game_obj_set_color(scene->player, button->base_r, button->base_g,
-                          button->base_b, 1.0);
-    printf("[demo] button '%s' clicked %u time(s) -> player color (%.2f, %.2f, %.2f)\n",
-           my_object_name(self), button->clicks,
-           button->base_r, button->base_g, button->base_b);
-    return MY_EV_CONSUMED;
-}
-
-static int demo_camera_wheel(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    (void)self;
-    if (ev->type != MY_EV_WHEEL || scene == NULL || scene->settings_open ||
-        ev->wheel_y == 0.0) {
-        return MY_EV_CONTINUE;
-    }
-    my_camera_zoom_by(scene->camera, pow(1.15, ev->wheel_y));
-    return MY_EV_CONSUMED;
-}
-
-static void demo_free(demo_scene* scene) {
-    if (scene == NULL) {
+    if (app == NULL || !my_game_obj_valid(app->player)) {
         return;
     }
+    my_game_obj_set_position(app->player, 6.4, 2.4);
+    my_game_obj_set_scale(app->player, 1.0, 1.0);
+    my_game_obj_set_color(app->player, 1.0, 1.0, 1.0, 1.0);
+    for (i = 0; i < 5; i++) {
+        my_game_obj* coin = app->coins[i];
 
-    /* my_game 拥有 window/renderer/scene/camera/UI/input；这里只解绑回调。 */
-    if (scene->game != NULL) {
-        my_game_set_update(scene->game, NULL, NULL);
-        my_game_set_world_draw(scene->game, NULL, NULL);
-        my_game_set_before_present(scene->game, NULL, NULL);
+        if (!my_game_obj_valid(coin)) {
+            continue;
+        }
+        my_game_obj_set_position(coin, coin_x[i], coin_y[i]);
+        my_game_obj_set_visible(coin, 1);
+        my_game_obj_set_rotation(coin, 15.0 * (double)i);
     }
-    if (scene->camera != NULL) {
-        my_camera_clear_follow(scene->camera);
-    }
-    free(scene);
+    app->score = 0;
+    app->player_clicks = 0;
+    app->hud_tick = 0;
+    demo_camera_reset(app);
+    demo_refresh_hud(app);
 }
 
-/* 找一个系统字体；找不到就跳过 HUD，不影响 demo 其余部分 */
-static const char* find_font_path(void) {
-    static const char* candidates[] = {
-        "C:/Windows/Fonts/arial.ttf",
-        "C:/Windows/Fonts/tahoma.ttf",
-        "C:/Windows/Fonts/verdana.ttf",
-        "C:/Windows/Fonts/simsun.ttc",
-        "C:/Windows/Fonts/msyh.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        NULL
+static void demo_menu_orb_layout(demo_app* app) {
+    static const double px[3] = { 2.0, 6.4, 10.8 };
+    static const double py[3] = { 7.6, 8.6, 7.0 };
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        if (my_game_obj_valid(app->menu_orbs[i])) {
+            my_game_obj_set_position(app->menu_orbs[i], px[i], py[i]);
+        }
+    }
+}
+
+static int demo_make_menu(demo_app* app, my_scene* scene) {
+    static const double colors[3][3] = {
+        { 0.88, 0.38, 0.30 },
+        { 0.30, 0.78, 0.52 },
+        { 0.32, 0.56, 0.94 }
     };
     int i;
 
-    for (i = 0; candidates[i] != NULL; i++) {
-        FILE* file = fopen(candidates[i], "rb");
+    if (!my_scene_valid(scene)) {
+        return 0;
+    }
+    app->menu_scene = scene;
+    app->menu_time = 0.0;
+    for (i = 0; i < 3; i++) {
+        my_game_obj* orb = my_game_obj_new("menu.orb", 1.25, 1.25);
 
-        if (file != NULL) {
-            fclose(file);
-            return candidates[i];
+        if (orb == NULL) {
+            app->menu_orbs[i] = NULL;
+            continue;
         }
+        my_game_obj_set_color(orb, colors[i][0], colors[i][1], colors[i][2], 0.95);
+        my_game_obj_set_rotation(orb, 20.0 * (double)i);
+        if (my_game_obj_add_child((my_game_obj*)scene, orb) != MY_OK) {
+            my_object_destroy(&orb->base);
+            app->menu_orbs[i] = NULL;
+            continue;
+        }
+        app->menu_orbs[i] = orb;
     }
-    return NULL;
+    demo_menu_orb_layout(app);
+    return 1;
 }
 
-static void demo_reset(demo_scene* scene) {
-    if (scene == NULL || scene->player == NULL) {
-        return;
-    }
-    my_game_obj_set_position(scene->player, 10.0, 2.0);
-    my_game_obj_set_color(scene->player, 1.0, 1.0, 1.0, 1.0);
-    my_game_obj_set_alpha(scene->player, 1.0);
-    if (scene->slider != NULL) {
-        my_slider_set_value(scene->slider, 0.5);
-    }
-    if (scene->settings_speed != NULL) {
-        my_ui_slider_set_value(scene->settings_speed, 0.5);
-    }
-    if (scene->settings_scale != NULL) {
-        my_ui_slider_set_value(scene->settings_scale, 0.5);
-    }
-    scene->move_speed = 4.5;
-    printf("[demo] reset\n");
-}
-
-static void demo_camera_reset(demo_scene* scene) {
-    if (scene == NULL || scene->camera == NULL) {
-        return;
-    }
-    my_camera_clear_follow(scene->camera);
-    my_camera_set_position(scene->camera, DEMO_WORLD_W * 0.5,
-                           DEMO_WORLD_H * 0.5);
-    my_camera_set_rotation(scene->camera, 0.0);
-    my_camera_set_view_height(scene->camera, DEMO_WORLD_H);
-    scene->camera_following = 0;
-    printf("[demo] camera reset\n");
-}
-
-static void demo_camera_toggle_follow(demo_scene* scene) {
-    if (scene == NULL || scene->camera == NULL || scene->player == NULL) {
-        return;
-    }
-    if (scene->camera_following) {
-        my_camera_clear_follow(scene->camera);
-        scene->camera_following = 0;
-        printf("[demo] camera follow off\n");
-    } else {
-        my_camera_follow(scene->camera, scene->player, 5.0);
-        scene->camera_following = 1;
-        printf("[demo] camera follow on\n");
-    }
-}
-
-static int ui_reset_clicked(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
+/* 在窗口层消费 ESC。窗口内建的 ESC=关闭监听器优先级为 -1000，会在场景
+ * update 之前将窗口标记为关闭。此处以更高优先级消费 ESC，实际语义由当前
+ * 场景的 update 决定（菜单退出、世界暂停或暂停恢复）。输入通知链在事件
+ * 派发之前执行，因此 my_input_pressed("pause") 仍然有效。 */
+static int demo_escape_gate(my_object* self, my_event* ev, void* userdata) {
     (void)self;
-    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
-        demo_reset(scene);
+    (void)userdata;
+    if (ev->type == MY_EV_KEY_DOWN && ev->key == SDLK_ESCAPE) {
         return MY_EV_CONSUMED;
     }
     return MY_EV_CONTINUE;
 }
 
-/* 世界布局是世界自己的坐标，和窗口像素/相机可见高度无关：
- * 按钮固定在 y=8，玩家限制在 12.8 x 9.6 的世界里。
- * 相机负责“看哪里”，窗口 resize 不再导致世界物体重新排版。 */
-static void demo_layout_world(demo_scene* scene) {
-    double vw = DEMO_WORLD_W;
-    double vh = DEMO_WORLD_H;
-    double half;
+static int player_events(my_object* self, my_event* ev, void* userdata) {
+    demo_app* app = (demo_app*)userdata;
+
+    (void)self;
+    if (app == NULL) {
+        return MY_EV_CONTINUE;
+    }
+    if (ev->type == MY_EV_MOUSE_DOWN && ev->button == 1) {
+        app->player_clicks++;
+        my_game_obj_set_color(app->player, 0.98, 0.74, 0.28, 1.0);
+        return MY_EV_CONSUMED;
+    }
+    if (ev->type == MY_EV_MOUSE_ENTER) {
+        my_game_obj_set_alpha(app->player, 0.82);
+        return MY_EV_CONSUMED;
+    }
+    if (ev->type == MY_EV_MOUSE_LEAVE) {
+        my_game_obj_set_alpha(app->player, 1.0);
+        return MY_EV_CONSUMED;
+    }
+    return MY_EV_CONTINUE;
+}
+
+static int play_events(my_object* self, my_event* ev, void* userdata) {
+    demo_app* app = (demo_app*)userdata;
+
+    (void)self;
+    if (app == NULL || ev->type != MY_EV_WHEEL || ev->wheel_y == 0.0) {
+        return MY_EV_CONTINUE;
+    }
+    my_camera_zoom_by(app->camera, pow(1.15, ev->wheel_y));
+    return MY_EV_CONSUMED;
+}
+
+static my_scene* demo_make_play(demo_app* app) {
+    my_scene* scene;
+    my_texture* texture;
+    static const double coin_x[5] = { 3.0, 5.8, 8.8, 10.5, 6.2 };
+    static const double coin_y[5] = { 7.2, 6.0, 7.4, 4.5, 3.5 };
+    int i;
+
+    scene = my_scene_new(app->window, "demo.play");
+    if (scene == NULL) {
+        return NULL;
+    }
+
+    texture = make_demo_texture();
+    app->player = my_game_obj_new("player", 1.2, 1.2);
+    if (app->player == NULL) {
+        my_scene_destroy(scene);
+        return NULL;
+    }
+    if (texture != NULL) {
+        my_game_obj_set_texture(app->player, texture);
+        my_texture_put(texture);
+    }
+    my_game_obj_set_color(app->player, 1.0, 1.0, 1.0, 1.0);
+    if (my_game_obj_add_child((my_game_obj*)scene, app->player) != MY_OK) {
+        my_object_destroy(&app->player->base);
+        app->player = NULL;
+        my_scene_destroy(scene);
+        return NULL;
+    }
+    (void)my_object_listen(&app->player->base,
+                           MY_EV_MASK(MY_EV_MOUSE_ENTER) |
+                           MY_EV_MASK(MY_EV_MOUSE_LEAVE) |
+                           MY_EV_MASK(MY_EV_MOUSE_DOWN),
+                           10, player_events, app);
+
+    for (i = 0; i < 5; i++) {
+        my_game_obj* coin = my_game_obj_new("coin", 0.55, 0.55);
+
+        if (coin == NULL) {
+            app->coins[i] = NULL;
+            continue;
+        }
+        my_game_obj_set_color(coin, 0.98, 0.78, 0.24, 1.0);
+        my_game_obj_set_position(coin, coin_x[i], coin_y[i]);
+        if (my_game_obj_add_child((my_game_obj*)scene, coin) != MY_OK) {
+            my_object_destroy(&coin->base);
+            app->coins[i] = NULL;
+            continue;
+        }
+        app->coins[i] = coin;
+    }
+
+    my_scene_set_ops(scene, &g_play_ops, app);
+    (void)my_object_listen(&scene->base.base, MY_EV_MASK(MY_EV_WHEEL), 20,
+                           play_events, app);
+    return scene;
+}
+
+static my_scene* demo_make_scene_with_ops(demo_app* app, const char* name,
+                                           const my_scene_ops* ops) {
+    my_scene* scene = my_scene_new(app->window, name);
+
+    if (scene != NULL) {
+        my_scene_set_ops(scene, ops, app);
+    }
+    return scene;
+}
+
+/* --------------------------------------------------------------------------
+ * 场景生命周期 + update
+ * -------------------------------------------------------------------------- */
+static void menu_enter(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    if (app == NULL) {
+        return;
+    }
+    app->menu_scene = self;
+    demo_set_ui_visible(app->menu_ui, 1);
+    demo_set_ui_visible(app->hud_ui, 0);
+    demo_set_ui_visible(app->pause_ui, 0);
+    demo_layout_ui(app);
+}
+
+static void menu_leave(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    if (app != NULL) {
+        demo_set_ui_visible(app->menu_ui, 0);
+        if (app->menu_scene == self) {
+            app->menu_scene = NULL;
+        }
+    }
+}
+
+static void menu_update(my_scene* self, double dt) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+    int i;
+
+    if (app == NULL) {
+        return;
+    }
+    app->menu_time += dt;
+    for (i = 0; i < 3; i++) {
+        if (my_game_obj_valid(app->menu_orbs[i])) {
+            my_game_obj_set_rotation(app->menu_orbs[i],
+                                     app->menu_time * 38.0 + 90.0 * (double)i);
+        }
+    }
+    if (my_input_pressed(app->input, "confirm")) {
+        demo_start_game(app);
+    }
+    if (my_input_pressed(app->input, "pause")) {
+        demo_quit_game(app);
+    }
+}
+
+static void play_enter(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    if (app == NULL) {
+        return;
+    }
+    app->play_scene = self;
+    app->game_paused = 0;
+    demo_set_ui_visible(app->menu_ui, 0);
+    demo_set_ui_visible(app->hud_ui, 1);
+    demo_set_ui_visible(app->pause_ui, 0);
+    demo_reset_game(app);
+    demo_layout_ui(app);
+}
+
+static void play_leave(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+    int i;
+
+    if (app == NULL) {
+        return;
+    }
+    demo_set_ui_visible(app->hud_ui, 0);
+    if (app->play_scene == self) {
+        app->play_scene = NULL;
+    }
+    app->player = NULL;
+    for (i = 0; i < 5; i++) {
+        app->coins[i] = NULL;
+    }
+    my_camera_clear_follow(app->camera);
+    app->camera_following = 0;
+}
+
+static void play_pause(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    (void)self;
+    if (app != NULL) {
+        app->game_paused = 1;
+        demo_refresh_hud(app);
+    }
+}
+
+static void play_resume(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    (void)self;
+    if (app != NULL) {
+        app->game_paused = 0;
+        demo_refresh_hud(app);
+    }
+}
+
+static void demo_collect_coins(demo_app* app) {
     double px;
     double py;
     int i;
 
-    if (scene == NULL) {
+    if (app == NULL || !my_game_obj_valid(app->player)) {
         return;
     }
-    for (i = 0; i < 3; i++) {
-        if (scene->buttons[i] != NULL) {
-            my_game_obj_set_position(&scene->buttons[i]->base,
-                                     2.5 + 2.0 * (double)i, vh - 1.6);
-        }
-    }
+    px = my_game_obj_world_x(app->player);
+    py = my_game_obj_world_y(app->player);
+    for (i = 0; i < 5; i++) {
+        my_game_obj* coin = app->coins[i];
 
-    if (scene->player != NULL && scene->slider != NULL) {
-        half = 0.6 * (0.5 + 1.5 * my_slider_value(scene->slider));
-        px = my_game_obj_world_x(scene->player);
-        py = my_game_obj_world_y(scene->player);
-        if (px < half) px = half;
-        if (px > vw - half) px = vw - half;
-        if (py < half) py = half;
-        if (py > vh - half) py = vh - half;
-        if (px != my_game_obj_world_x(scene->player) ||
-            py != my_game_obj_world_y(scene->player)) {
-            my_game_obj_set_position(scene->player, px, py);
+        if (!my_game_obj_valid(coin) || coin->visible == 0) {
+            continue;
+        }
+        if (fabs(my_game_obj_world_x(coin) - px) < 0.78 &&
+            fabs(my_game_obj_world_y(coin) - py) < 0.78) {
+            my_game_obj_set_visible(coin, 0);
+            app->score++;
         }
     }
 }
 
-static void demo_settings_layout(demo_scene* scene) {
-    double width;
-    double height;
-    double left;
-    double top;
-
-    if (scene == NULL || scene->settings_ui == NULL ||
-        !my_window_valid(scene->window)) {
-        return;
-    }
-    width = (double)scene->window->pixel_width;
-    height = (double)scene->window->pixel_height;
-    left = (width - 420.0) * 0.5;
-    top = (height - 320.0) * 0.5;
-    if (left < 0.0) left = 0.0;
-    if (top < 0.0) top = 0.0;
-
-    if (scene->settings_backdrop != NULL) {
-        my_ui_widget_set_rect(&scene->settings_backdrop->base, 0.0, 0.0,
-                              width, height);
-        my_ui_widget_set_anchor(&scene->settings_backdrop->base, 0.0, 0.0);
-    }
-    if (scene->settings_dialog != NULL) {
-        my_ui_widget_set_rect(&scene->settings_dialog->base, left, top,
-                              420.0, 320.0);
-        my_ui_widget_set_anchor(&scene->settings_dialog->base, 0.0, 0.0);
-    }
-    if (scene->settings_title != NULL) {
-        my_ui_widget_set_rect(&scene->settings_title->base,
-                              0.0, top + 24.0, 0.0, 0.0);
-        my_ui_widget_set_anchor(&scene->settings_title->base, 0.5, 0.0);
-    }
-    if (scene->settings_speed_label != NULL) {
-        my_ui_widget_set_rect(&scene->settings_speed_label->base,
-                              left + 20.0, top + 70.0, 0.0, 0.0);
-        my_ui_widget_set_anchor(&scene->settings_speed_label->base, 0.0, 0.0);
-    }
-    if (scene->settings_speed != NULL) {
-        my_ui_widget_set_rect(&scene->settings_speed->base,
-                              left + 20.0, top + 94.0, 380.0, 12.0);
-        my_ui_widget_set_anchor(&scene->settings_speed->base, 0.0, 0.0);
-    }
-    if (scene->settings_scale_label != NULL) {
-        my_ui_widget_set_rect(&scene->settings_scale_label->base,
-                              left + 20.0, top + 124.0, 0.0, 0.0);
-        my_ui_widget_set_anchor(&scene->settings_scale_label->base, 0.0, 0.0);
-    }
-    if (scene->settings_scale != NULL) {
-        my_ui_widget_set_rect(&scene->settings_scale->base,
-                              left + 20.0, top + 148.0, 380.0, 12.0);
-        my_ui_widget_set_anchor(&scene->settings_scale->base, 0.0, 0.0);
-    }
-    if (scene->settings_grid != NULL) {
-        my_ui_widget_set_rect(&scene->settings_grid->base,
-                              left + 110.0, top + 185.0, 200.0, 32.0);
-        my_ui_widget_set_anchor(&scene->settings_grid->base, 0.0, 0.0);
-    }
-    if (scene->settings_fullscreen != NULL) {
-        my_ui_widget_set_rect(&scene->settings_fullscreen->base,
-                              left + 110.0, top + 225.0, 200.0, 32.0);
-        my_ui_widget_set_anchor(&scene->settings_fullscreen->base, 0.0, 0.0);
-    }
-    if (scene->settings_close != NULL) {
-        my_ui_widget_set_rect(&scene->settings_close->base,
-                              left + 150.0, top + 270.0, 120.0, 32.0);
-        my_ui_widget_set_anchor(&scene->settings_close->base, 0.0, 0.0);
-    }
-}
-
-static void demo_settings_show(demo_scene* scene, int show) {
-    double speed;
-    double scale;
-
-    if (scene == NULL || scene->settings_ui == NULL) {
-        return;
-    }
-    scene->settings_open = show != 0;
-    if (!scene->settings_open) {
-        my_game_obj_set_visible(&scene->settings_ui->base, 0);
-        printf("[demo] settings closed\n");
-        return;
-    }
-
-    demo_settings_layout(scene);
-    if (scene->settings_speed != NULL) {
-        speed = (scene->move_speed - 1.0) / 7.0;
-        if (speed < 0.0) speed = 0.0;
-        if (speed > 1.0) speed = 1.0;
-        my_ui_slider_set_value(scene->settings_speed, speed);
-    }
-    if (scene->settings_scale != NULL && scene->slider != NULL) {
-        scale = my_slider_value(scene->slider);
-        my_ui_slider_set_value(scene->settings_scale, scale);
-    }
-    my_game_obj_set_visible(&scene->settings_ui->base, 1);
-    my_ui_update(scene->settings_ui);
-    printf("[demo] settings opened\n");
-}
-
-static int settings_open_clicked(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    (void)self;
-    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
-        demo_settings_show(scene, 1);
-        return MY_EV_CONSUMED;
-    }
-    return MY_EV_CONTINUE;
-}
-
-static int settings_close_clicked(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    (void)self;
-    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
-        demo_settings_show(scene, 0);
-        return MY_EV_CONSUMED;
-    }
-    return MY_EV_CONTINUE;
-}
-
-static int settings_backdrop_clicked(my_object* self, my_event* ev,
-                                     void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    (void)self;
-    if (ev->type == MY_EV_MOUSE_DOWN) {
-        demo_settings_show(scene, 0);
-        return MY_EV_CONSUMED;
-    }
-    return MY_EV_CONTINUE;
-}
-
-static int settings_grid_clicked(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    (void)self;
-    if (ev->type == MY_EV_MOUSE_UP && (ev->flags & MY_EVF_CLICKED) != 0) {
-        scene->show_grid = !scene->show_grid;
-        (void)my_ui_button_set_text(scene->settings_grid,
-                                    scene->show_grid ? "Grid: ON" : "Grid: OFF");
-        return MY_EV_CONSUMED;
-    }
-    return MY_EV_CONTINUE;
-}
-
-static int settings_fullscreen_clicked(my_object* self, my_event* ev,
-                                       void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-    int on;
-
-    (void)self;
-    if (ev->type != MY_EV_MOUSE_UP || (ev->flags & MY_EVF_CLICKED) == 0) {
-        return MY_EV_CONTINUE;
-    }
-    on = !scene->fullscreen_on;
-    if (my_window_set_fullscreen(scene->window, on) == MY_OK) {
-        scene->fullscreen_on = on;
-        (void)my_ui_button_set_text(scene->settings_fullscreen,
-                                    on ? "Fullscreen: ON" : "Fullscreen: OFF");
-        demo_settings_layout(scene);
-        my_ui_update(scene->settings_ui);
-        printf("[demo] fullscreen %s\n", on ? "on" : "off");
-    } else {
-        printf("[demo] fullscreen failed: %s\n", SDL_GetError());
-    }
-    return MY_EV_CONSUMED;
-}
-
-static int demo_key_events(my_object* self, my_event* ev, void* userdata) {
-    demo_scene* scene = (demo_scene*)userdata;
-
-    (void)self;
-    if (scene->settings_open && ev->type == MY_EV_KEY_DOWN &&
-        ev->key == SDLK_ESCAPE) {
-        demo_settings_show(scene, 0);
-        return MY_EV_CONSUMED;
-    }
-    return MY_EV_CONTINUE;
-}
-
-static demo_scene* demo_create(my_game* game, const char* texture_path) {
-    static const double colors[3][3] = {
-        { 0.85, 0.25, 0.25 },
-        { 0.30, 0.75, 0.35 },
-        { 0.30, 0.55, 0.95 }
-    };
-    demo_scene* scene;
-    my_texture* texture;
-    int i;
-
-    if (!my_game_valid(game)) {
-        return NULL;
-    }
-    scene = (demo_scene*)calloc(1, sizeof(*scene));
-    if (scene == NULL) {
-        return NULL;
-    }
-    scene->show_grid = 1;
-    scene->move_speed = 4.5;
-    scene->game = game;
-    scene->window = my_game_window(game);
-    scene->renderer = my_game_renderer(game);
-    scene->world = my_game_scene(game);
-    scene->camera = my_game_camera(game);
-    scene->camera_view = my_game_view(game);
-    scene->input = my_game_input(game);
-    scene->ui = my_game_ui(game);
-
-    /* 输入动作仍然由业务定义；game 只负责把 my_input 挂到窗口事件链。 */
-    my_input_bind_key_pair(scene->input, "move_x", SDLK_a, SDLK_d);
-    my_input_bind_key_pair(scene->input, "move_x", SDLK_LEFT, SDLK_RIGHT);
-    my_input_bind_key_pair(scene->input, "move_y", SDLK_s, SDLK_w);
-    my_input_bind_key_pair(scene->input, "move_y", SDLK_DOWN, SDLK_UP);
-    my_input_bind_key(scene->input, "reset", SDLK_r);
-    my_input_bind_key_pair(scene->input, "camera_zoom", SDLK_MINUS, SDLK_EQUALS);
-    my_input_bind_key_pair(scene->input, "camera_yaw", SDLK_q, SDLK_e);
-    my_input_bind_key(scene->input, "camera_follow", SDLK_c);
-    my_input_bind_key(scene->input, "camera_reset", SDLK_z);
-    my_input_bind_mouse(scene->input, "select", 1);
-    my_input_bind_gamepad_axis(scene->input, "move_x",
-                               SDL_CONTROLLER_AXIS_LEFTX, 0);
-    my_input_bind_gamepad_axis(scene->input, "move_y",
-                               SDL_CONTROLLER_AXIS_LEFTY, 1);
-    my_input_bind_gamepad_button(scene->input, "reset",
-                                 SDL_CONTROLLER_BUTTON_Y);
-
-    texture = texture_path != NULL ? my_texture_load(texture_path) : make_demo_texture();
-    if (texture == NULL) {
-        demo_free(scene);
-        return NULL;
-    }
-
-    scene->player = my_game_obj_new("player", 1.2, 1.2);
-    if (scene->player == NULL) {
-        my_texture_put(texture);
-        demo_free(scene);
-        return NULL;
-    }
-    my_game_obj_set_texture(scene->player, texture);
-    my_texture_put(texture);
-    my_game_obj_set_position(scene->player, 10.0, 2.0);
-    my_game_obj_set_color(scene->player, 1.0, 1.0, 1.0, 1.0);
-    if (my_game_obj_add_child((my_game_obj*)scene->world, scene->player) != MY_OK) {
-        my_object_destroy(&scene->player->base);
-        scene->player = NULL;
-        demo_free(scene);
-        return NULL;
-    }
-    (void)my_object_listen(&scene->player->base,
-                           MY_EV_MASK(MY_EV_MOUSE_ENTER) |
-                           MY_EV_MASK(MY_EV_MOUSE_LEAVE) |
-                           MY_EV_MASK(MY_EV_MOUSE_DOWN),
-                           10, player_events, scene);
-
-    for (i = 0; i < 3; i++) {
-        scene->buttons[i] = my_button_new("button", 1.6, 0.9,
-                                          colors[i][0], colors[i][1], colors[i][2]);
-        if (scene->buttons[i] == NULL) {
-            demo_free(scene);
-            return NULL;
-        }
-        my_game_obj_set_position(&scene->buttons[i]->base,
-                                 2.5 + 2.0 * (double)i,
-                                 DEMO_WORLD_H - 1.6);
-        if (my_game_obj_add_child((my_game_obj*)scene->world,
-                                  &scene->buttons[i]->base) != MY_OK) {
-            my_object_destroy(&scene->buttons[i]->base.base);
-            scene->buttons[i] = NULL;
-            demo_free(scene);
-            return NULL;
-        }
-        (void)my_object_listen(&scene->buttons[i]->base.base,
-                               MY_EV_MASK(MY_EV_MOUSE_UP),
-                               10, button_events, scene);
-    }
-
-    scene->slider = my_slider_new("slider", 6.0, 0.6, 0.7, 1.0);
-    if (scene->slider == NULL) {
-        demo_free(scene);
-        return NULL;
-    }
-    my_game_obj_set_position(&scene->slider->base, 4.5, 1.2);
-    if (my_game_obj_add_child((my_game_obj*)scene->world,
-                              &scene->slider->base) != MY_OK) {
-        my_object_destroy(&scene->slider->base.base);
-        demo_free(scene);
-        return NULL;
-    }
-    my_slider_set_value(scene->slider, 0.5);
-
-    /* 像素坐标 UI：面板 + 标签 + 按钮 + 滑块，全部用 my_ui 布局 */
-    {
-        const char* font_path = find_font_path();
-        my_font* font = NULL;
-
-        if (font_path != NULL) {
-            font = my_font_load(font_path, 16);
-        }
-        if (font == NULL) {
-            printf("[demo] no usable font; UI text disabled (%s)\n", SDL_GetError());
-        }
-
-        if (scene->ui == NULL || scene->camera_view == NULL) {
-            printf("[demo] game UI/camera view missing: %s\n", SDL_GetError());
-            demo_free(scene);
-            return NULL;
-        } else {
-            /* 相机显示区域由 my_game 创建；这里只挂滚轮监听。 */
-            (void)my_object_listen(&scene->camera_view->base.base.base,
-                                   MY_EV_MASK(MY_EV_WHEEL), 20,
-                                   demo_camera_wheel, scene);
-
-            scene->ui_panel = my_ui_panel_new(scene->ui, 12.0, 8.0, 420.0, 64.0,
-                                              0.06, 0.07, 0.10, 0.82);
-            if (font != NULL) {
-                scene->ui_help = my_ui_label_new(
-                    scene->ui, font,
-                    "WASD / left stick: move   LMB: buttons   drag: scale",
-                    20.0, 14.0);
-                scene->ui_status = my_ui_label_new(
-                    scene->ui, font,
-                    "R / Y: reset   ESC: quit   clicks: 0   scale: 1.25   speed: 4.5",
-                    20.0, 38.0);
-
-                scene->ui_reset = my_ui_button_new(
-                    scene->ui, -116.0, 8.0, 96.0, 32.0, font, "Reset",
-                    0.82, 0.25, 0.25);
-                if (scene->ui_reset != NULL) {
-                    my_ui_widget_set_anchor(&scene->ui_reset->base, 1.0, 0.0);
-                    (void)my_object_listen(&scene->ui_reset->base.base.base,
-                                           MY_EV_MASK(MY_EV_MOUSE_UP),
-                                           10, ui_reset_clicked, scene);
-                }
-                scene->ui_settings = my_ui_button_new(
-                    scene->ui, -12.0, 8.0, 96.0, 32.0, font, "Settings",
-                    0.24, 0.42, 0.68);
-                if (scene->ui_settings != NULL) {
-                    my_ui_widget_set_anchor(&scene->ui_settings->base, 1.0, 0.0);
-                    (void)my_object_listen(&scene->ui_settings->base.base.base,
-                                           MY_EV_MASK(MY_EV_MOUSE_UP),
-                                           10, settings_open_clicked, scene);
-                }
-            }
-
-            if (scene->ui_help != NULL) {
-                my_ui_label_set_color(scene->ui_help, 0.92, 0.94, 0.98, 1.0);
-            }
-            if (scene->ui_status != NULL) {
-                my_ui_label_set_color(scene->ui_status, 0.78, 0.84, 0.92, 1.0);
-            }
-            my_ui_update(scene->ui);
-        }
-
-        /* 设置菜单：my_game 拥有的第二层 my_ui，z=2000，默认隐藏 */
-        if (font != NULL) {
-            scene->settings_ui = my_game_create_ui(scene->game);
-        }
-        if (scene->settings_ui != NULL) {
-            my_game_obj_set_z(&scene->settings_ui->base, 2000.0);
-            scene->settings_backdrop = my_ui_panel_new(
-                scene->settings_ui, 0.0, 0.0,
-                (double)scene->window->pixel_width,
-                (double)scene->window->pixel_height,
-                0.02, 0.02, 0.03, 0.68);
-            if (scene->settings_backdrop != NULL) {
-                my_game_obj_set_pickable(&scene->settings_backdrop->base.base, 1);
-                (void)my_object_listen(
-                    &scene->settings_backdrop->base.base.base,
-                    MY_EV_MASK(MY_EV_MOUSE_DOWN), 10,
-                    settings_backdrop_clicked, scene);
-            }
-
-            scene->settings_dialog = my_ui_panel_new(
-                scene->settings_ui, 0.0, 0.0, 420.0, 320.0,
-                0.10, 0.11, 0.14, 0.97);
-            if (scene->settings_dialog != NULL) {
-                my_game_obj_set_z(&scene->settings_dialog->base.base, 1.0);
-                my_game_obj_set_pickable(&scene->settings_dialog->base.base, 1);
-            }
-
-            if (font != NULL) {
-                scene->settings_title = my_ui_label_new(
-                    scene->settings_ui, font, "Settings", 0.0, 0.0);
-                scene->settings_speed_label = my_ui_label_new(
-                    scene->settings_ui, font, "Move speed", 0.0, 0.0);
-                scene->settings_scale_label = my_ui_label_new(
-                    scene->settings_ui, font, "Player scale", 0.0, 0.0);
-                if (scene->settings_title != NULL) {
-                    my_ui_label_set_color(scene->settings_title,
-                                          0.96, 0.97, 1.0, 1.0);
-                }
-                if (scene->settings_speed_label != NULL) {
-                    my_ui_label_set_color(scene->settings_speed_label,
-                                          0.82, 0.86, 0.94, 1.0);
-                }
-                if (scene->settings_scale_label != NULL) {
-                    my_ui_label_set_color(scene->settings_scale_label,
-                                          0.82, 0.86, 0.94, 1.0);
-                }
-
-                scene->settings_speed = my_ui_slider_new(
-                    scene->settings_ui, 0.0, 0.0, 380.0, 12.0, 14.0, 24.0);
-                if (scene->settings_speed != NULL) {
-                    my_ui_slider_set_value(scene->settings_speed, 0.5);
-                }
-                scene->settings_scale = my_ui_slider_new(
-                    scene->settings_ui, 0.0, 0.0, 380.0, 12.0, 14.0, 24.0);
-                if (scene->settings_scale != NULL) {
-                    my_ui_slider_set_value(scene->settings_scale, 0.5);
-                }
-
-                scene->settings_grid = my_ui_button_new(
-                    scene->settings_ui, 0.0, 0.0, 200.0, 32.0, font,
-                    "Grid: ON", 0.24, 0.52, 0.38);
-                if (scene->settings_grid != NULL) {
-                    (void)my_object_listen(&scene->settings_grid->base.base.base,
-                                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
-                                           settings_grid_clicked, scene);
-                }
-                scene->settings_fullscreen = my_ui_button_new(
-                    scene->settings_ui, 0.0, 0.0, 200.0, 32.0, font,
-                    "Fullscreen: OFF", 0.30, 0.42, 0.62);
-                if (scene->settings_fullscreen != NULL) {
-                    (void)my_object_listen(
-                        &scene->settings_fullscreen->base.base.base,
-                        MY_EV_MASK(MY_EV_MOUSE_UP), 10,
-                        settings_fullscreen_clicked, scene);
-                }
-                scene->settings_close = my_ui_button_new(
-                    scene->settings_ui, 0.0, 0.0, 120.0, 32.0, font,
-                    "Close", 0.42, 0.44, 0.50);
-                if (scene->settings_close != NULL) {
-                    (void)my_object_listen(&scene->settings_close->base.base.base,
-                                           MY_EV_MASK(MY_EV_MOUSE_UP), 10,
-                                           settings_close_clicked, scene);
-                }
-            }
-            demo_settings_layout(scene);
-            my_ui_update(scene->settings_ui);
-            my_game_obj_set_visible(&scene->settings_ui->base, 0);
-        }
-
-        if (scene->settings_ui != NULL) {
-            (void)my_object_listen(&scene->window->base.base,
-                                   MY_EV_MASK(MY_EV_KEY_DOWN), 1000,
-                                   demo_key_events, scene);
-        }
-
-        if (font != NULL) {
-            my_font_put(font);
-        }
-    }
-
-    return scene;
-}
-
-static void demo_update(demo_scene* scene, double dt) {
+static void play_update(my_scene* self, double dt) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
     double ax;
     double ay;
     double px;
     double py;
-    double scale;
     double half;
     double zoom_axis;
     double yaw_axis;
 
-    if (scene == NULL || scene->player == NULL) {
+    if (app == NULL || !my_game_obj_valid(app->player)) {
         return;
     }
 
-    demo_layout_world(scene);
-    if (scene->settings_open) {
-        demo_settings_layout(scene);
+    if (my_input_pressed(app->input, "pause")) {
+        demo_pause_game(app);
     }
-
-    if (my_input_pressed(scene->input, "reset")) {
-        demo_reset(scene);
+    if (my_input_pressed(app->input, "debug")) {
+        demo_toggle_debug(app);
     }
-
-    if (!scene->settings_open) {
-        if (my_input_pressed(scene->input, "camera_reset")) {
-            demo_camera_reset(scene);
-        }
-        if (my_input_pressed(scene->input, "camera_follow")) {
-            demo_camera_toggle_follow(scene);
-        }
-        zoom_axis = my_input_axis(scene->input, "camera_zoom");
-        yaw_axis = my_input_axis(scene->input, "camera_yaw");
-        if (zoom_axis != 0.0) {
-            my_camera_zoom_by(scene->camera,
-                              exp(zoom_axis * dt * 2.0));
-        }
-        if (yaw_axis != 0.0) {
-            my_camera_set_rotation(
-                scene->camera,
-                my_camera_world_rotation(scene->camera) + yaw_axis * dt * 60.0);
+    if (my_input_pressed(app->input, "reset")) {
+        demo_reset_game(app);
+    }
+    if (my_input_pressed(app->input, "camera_reset")) {
+        demo_camera_reset(app);
+    }
+    if (my_input_pressed(app->input, "follow")) {
+        if (app->camera_following) {
+            my_camera_clear_follow(app->camera);
+            app->camera_following = 0;
+        } else {
+            my_camera_follow(app->camera, app->player, 5.0);
+            app->camera_following = 1;
         }
     }
-
-    if (scene->settings_speed != NULL) {
-        scene->move_speed = 1.0 + 7.0 * my_ui_slider_value(scene->settings_speed);
-    } else {
-        scene->move_speed = 4.5;
+    zoom_axis = my_input_axis(app->input, "camera_zoom");
+    yaw_axis = my_input_axis(app->input, "camera_yaw");
+    if (zoom_axis != 0.0) {
+        my_camera_zoom_by(app->camera, exp(zoom_axis * dt * 2.0));
+    }
+    if (yaw_axis != 0.0) {
+        my_camera_set_rotation(
+            app->camera,
+            my_camera_world_rotation(app->camera) + yaw_axis * dt * 45.0);
     }
 
-    /* 设置菜单里的 scale 滑块是主滑块的镜像 */
-    if (scene->settings_open && scene->settings_scale != NULL) {
-        double value = my_ui_slider_value(scene->settings_scale);
-
-        if (value != my_slider_value(scene->slider)) {
-            my_slider_set_value(scene->slider, value);
-        }
-    }
-
-    scale = 0.5 + 1.5 * my_slider_value(scene->slider);
-    my_game_obj_set_scale(scene->player, scale, scale);
-
-    /* 像素 HUD：状态文字限频更新，布局由 my_ui_update 统一同步 */
-    if (scene->ui_status != NULL) {
-        scene->hud_tick++;
-        if (scene->hud_tick >= 15 ||
-            scene->hud_last_clicks != scene->player_clicks ||
-            scene->hud_last_scale != scale) {
-            char status[192];
-            const char* old = my_ui_label_string(scene->ui_status);
-
-            scene->hud_tick = 0;
-            snprintf(status, sizeof(status),
-                     "R/Y reset  C follow  Z camera  +/- zoom  Q/E yaw  "
-                     "wheel zoom  clicks:%u scale:%.2f",
-                     scene->player_clicks, scale);
-            if (old == NULL || strcmp(old, status) != 0) {
-                (void)my_ui_label_set_text(scene->ui_status, status);
-            }
-            scene->hud_last_clicks = scene->player_clicks;
-            scene->hud_last_scale = scale;
-        }
-    }
-
-    ax = my_input_axis(scene->input, "move_x");
-    ay = my_input_axis(scene->input, "move_y");
+    ax = my_input_axis(app->input, "move_x");
+    ay = my_input_axis(app->input, "move_y");
     if (ax != 0.0 || ay != 0.0) {
-        px = my_game_obj_world_x(scene->player) + ax * scene->move_speed * dt;
-        py = my_game_obj_world_y(scene->player) + ay * scene->move_speed * dt;
-        half = 0.6 * scale;
-
+        px = my_game_obj_world_x(app->player) + ax * 4.5 * dt;
+        py = my_game_obj_world_y(app->player) + ay * 4.5 * dt;
+        half = 0.6;
         if (px < half) px = half;
         if (px > DEMO_WORLD_W - half) px = DEMO_WORLD_W - half;
         if (py < half) py = half;
         if (py > DEMO_WORLD_H - half) py = DEMO_WORLD_H - half;
-
-        my_game_obj_set_position(scene->player, px, py);
+        my_game_obj_set_position(app->player, px, py);
     }
 
-    /* 相机跟随由 my_game 在 update 回调之后统一调用 my_camera_update。 */
+    demo_collect_coins(app);
+    demo_refresh_hud(app);
 }
 
-/* 自动测试/截图用的手动绘制：业务布局由 demo 负责，其余交给 game。 */
-static void demo_draw(demo_scene* scene) {
-    if (scene == NULL) {
+static void pause_enter(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    if (app == NULL) {
         return;
     }
-    demo_layout_world(scene);
-    if (scene->settings_open) {
-        demo_settings_layout(scene);
+    app->pause_scene = self;
+    app->game_paused = 1;
+    demo_set_ui_visible(app->pause_ui, 1);
+    demo_layout_ui(app);
+    demo_refresh_hud(app);
+}
+
+static void pause_leave(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    if (app != NULL) {
+        demo_set_ui_visible(app->pause_ui, 0);
+        if (app->pause_scene == self) {
+            app->pause_scene = NULL;
+        }
+        app->game_paused = 0;
     }
-    (void)my_game_draw(scene->game);
 }
 
-static void demo_game_update(my_game* game, double dt, void* userdata) {
+static void pause_update(my_scene* self, double dt) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    (void)dt;
+    if (app != NULL && my_input_pressed(app->input, "pause")) {
+        demo_resume_game(app);
+    }
+}
+
+static void debug_enter(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    if (app != NULL) {
+        app->debug_scene = self;
+        app->overlay_on = 1;
+        demo_refresh_hud(app);
+    }
+}
+
+static void debug_leave(my_scene* self) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+
+    if (app != NULL) {
+        if (app->debug_scene == self) {
+            app->debug_scene = NULL;
+        }
+        app->overlay_on = 0;
+        demo_refresh_hud(app);
+    }
+}
+
+static void debug_update(my_scene* self, double dt) {
+    demo_app* app = (demo_app*)my_scene_userdata(self);
+    my_game_obj* marker;
+
+    if (app == NULL || !my_game_obj_valid(app->player)) {
+        return;
+    }
+    marker = my_game_obj_first_child(&self->base);
+    if (!my_game_obj_valid(marker)) {
+        return;
+    }
+    my_game_obj_set_position(marker,
+                             my_game_obj_world_x(app->player),
+                             my_game_obj_world_y(app->player));
+    my_game_obj_set_rotation(marker,
+                             my_game_obj_world_rotation(marker) + dt * 120.0);
+}
+
+static const my_scene_ops g_menu_ops = {
+    menu_enter, menu_leave, NULL, NULL, menu_update
+};
+static const my_scene_ops g_play_ops = {
+    play_enter, play_leave, play_pause, play_resume, play_update
+};
+static const my_scene_ops g_pause_ops = {
+    pause_enter, pause_leave, NULL, NULL, pause_update
+};
+static const my_scene_ops g_debug_ops = {
+    debug_enter, debug_leave, NULL, NULL, debug_update
+};
+
+/* --------------------------------------------------------------------------
+ * 场景切换
+ * -------------------------------------------------------------------------- */
+static void demo_start_game(demo_app* app) {
+    my_scene* play;
+
+    if (app == NULL || app->play_scene != NULL) {
+        return;
+    }
+    play = demo_make_play(app);
+    if (play == NULL) {
+        return;
+    }
+    app->play_scene = play;
+    if (my_game_replace_scene(app->game, play) != MY_OK) {
+        int i;
+
+        app->play_scene = NULL;
+        app->player = NULL;
+        for (i = 0; i < 5; i++) {
+            app->coins[i] = NULL;
+        }
+        my_scene_destroy(play);
+    }
+}
+
+static void demo_pause_game(demo_app* app) {
+    my_scene* pause;
+
+    if (app == NULL || app->pause_scene != NULL || app->play_scene == NULL) {
+        return;
+    }
+    pause = demo_make_scene_with_ops(app, "demo.pause", &g_pause_ops);
+    if (pause == NULL) {
+        return;
+    }
+    app->pause_scene = pause;
+    if (my_game_push_scene(app->game, pause, MY_SCENE_MODE_MODAL) != MY_OK) {
+        app->pause_scene = NULL;
+        my_scene_destroy(pause);
+    }
+}
+
+static void demo_resume_game(demo_app* app) {
+    if (app == NULL || app->pause_scene == NULL) {
+        return;
+    }
+    if (my_game_pop_scene(app->game) == MY_OK) {
+        app->pause_scene = NULL;
+    }
+}
+
+static void demo_return_to_menu(demo_app* app) {
+    my_scene* menu;
+
+    if (app == NULL || app->menu_scene != NULL) {
+        return;
+    }
+    menu = demo_make_scene_with_ops(app, "demo.menu", &g_menu_ops);
+    if (menu == NULL) {
+        return;
+    }
+    if (!demo_make_menu(app, menu)) {
+        my_scene_destroy(menu);
+        return;
+    }
+    app->menu_scene = menu;
+    if (my_game_replace_scene(app->game, menu) != MY_OK) {
+        app->menu_scene = NULL;
+        my_scene_destroy(menu);
+    }
+}
+
+static void demo_toggle_debug(demo_app* app) {
+    my_scene* debug;
+    my_game_obj* marker;
+
+    if (app == NULL) {
+        return;
+    }
+    if (app->debug_scene != NULL) {
+        if (my_game_pop_scene(app->game) == MY_OK) {
+            app->debug_scene = NULL;
+        }
+        return;
+    }
+
+    debug = demo_make_scene_with_ops(app, "demo.debug", &g_debug_ops);
+    if (debug == NULL) {
+        return;
+    }
+    marker = my_game_obj_new("debug.marker", 1.8, 1.8);
+    if (marker == NULL ||
+        my_game_obj_add_child((my_game_obj*)debug, marker) != MY_OK) {
+        if (marker != NULL) {
+            my_object_destroy(&marker->base);
+        }
+        my_scene_destroy(debug);
+        return;
+    }
+    my_game_obj_set_color(marker, 0.28, 0.94, 0.82, 0.22);
+    my_game_obj_set_pickable(marker, 0);
+    if (app->player != NULL) {
+        my_game_obj_set_position(marker, my_game_obj_world_x(app->player),
+                                 my_game_obj_world_y(app->player));
+    }
+    app->debug_scene = debug;
+    if (my_game_push_scene(app->game, debug, MY_SCENE_MODE_ADDITIVE) != MY_OK) {
+        app->debug_scene = NULL;
+        my_scene_destroy(debug);
+    }
+}
+
+static void demo_quit_game(demo_app* app) {
+    if (app != NULL) {
+        my_game_quit(app->game);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * HUD / 背景绘制 / 截图
+ * -------------------------------------------------------------------------- */
+static void demo_refresh_hud(demo_app* app) {
+    char status[192];
+
+    if (app == NULL || app->hud_status == NULL) {
+        return;
+    }
+    snprintf(status, sizeof(status),
+             "Score %d/5  |  clicks %d  |  %s%s  |  %s",
+             app->score, app->player_clicks,
+             app->game_paused ? "PAUSED" : "running",
+             app->overlay_on ? " + debug" : "",
+             app->camera_following ? "follow" : "free camera");
+    if (my_ui_label_string(app->hud_status) == NULL ||
+        strcmp(my_ui_label_string(app->hud_status), status) != 0) {
+        (void)my_ui_label_set_text(app->hud_status, status);
+    }
+}
+
+static void demo_world_draw(my_game* game, my_renderer* renderer, void* userdata) {
+    demo_app* app = (demo_app*)userdata;
+
     (void)game;
-    demo_update((demo_scene*)userdata, dt);
+    if (app != NULL && app->show_grid) {
+        my_camera_view_draw_grid(app->view, renderer, 1.0,
+                                 0.18, 0.20, 0.24, 1.0);
+        my_camera_view_draw_axes(app->view, renderer);
+    }
 }
 
-static void show_fatal(const char* title, const char* detail) {
-    char message[512];
+static void demo_before_present(my_game* game, my_renderer* renderer,
+                                void* userdata) {
+    demo_app* app = (demo_app*)userdata;
 
-    printf("[demo] %s: %s\n", title, detail);
-    snprintf(message, sizeof(message), "%s\n\n%s", title, detail);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "microYoukai", message, NULL);
+    if (app == NULL || app->shot_path == NULL ||
+        my_game_frame_count(game) != 1) {
+        return;
+    }
+    if (my_renderer_screenshot(renderer, app->shot_path) == MY_OK) {
+        printf("[demo] screenshot: %s\n", app->shot_path);
+    } else {
+        printf("[demo] screenshot failed: %s\n", SDL_GetError());
+    }
+    app->shot_path = NULL;
 }
 
-static int run_demo(int frames, const char* shot_path, const char* texture_path,
-                    int start_settings) {
-    my_game* game;
-    demo_scene* scene;
+/* --------------------------------------------------------------------------
+ * 创建 / 释放 / 运行
+ * -------------------------------------------------------------------------- */
+static void demo_free(demo_app* app) {
+    if (app == NULL) {
+        return;
+    }
+    if (app->resize_listener != NULL) {
+        my_object_unlisten(app->resize_listener);
+        app->resize_listener = NULL;
+    }
+    if (app->escape_listener != NULL) {
+        my_object_unlisten(app->escape_listener);
+        app->escape_listener = NULL;
+    }
+    my_game_set_world_draw(app->game, NULL, NULL);
+    my_game_set_before_present(app->game, NULL, NULL);
+    my_camera_clear_follow(app->camera);
+    my_font_put(app->font);
+    my_font_put(app->font_big);
+    my_game_free(app->game);
+    free(app);
+}
+
+static demo_app* demo_create(void) {
+    demo_app* app;
+    const char* font_path;
+
+    app = (demo_app*)calloc(1, sizeof(*app));
+    if (app == NULL) {
+        return NULL;
+    }
+    app->game = my_game_new(
+        "microYoukai " MY_VERSION_STRING
+        " scenes: menu -> world -> modal/additive",
+        WIN_PIXEL_W, WIN_PIXEL_H);
+    if (app->game == NULL) {
+        free(app);
+        return NULL;
+    }
+    app->window = my_game_window(app->game);
+    app->renderer = my_game_renderer(app->game);
+    app->input = my_game_input(app->game);
+    app->camera = my_game_camera(app->game);
+    app->view = my_game_view(app->game);
+    app->show_grid = 1;
+
+    font_path = find_font_path();
+    if (font_path != NULL) {
+        app->font = my_font_load(font_path, 16);
+        app->font_big = my_font_load(font_path, 34);
+    }
+    if (app->font == NULL) {
+        printf("[demo] no usable system font; UI text disabled (%s)\n",
+               SDL_GetError());
+    }
+
+    my_input_bind_key_pair(app->input, "move_x", SDLK_a, SDLK_d);
+    my_input_bind_key_pair(app->input, "move_x", SDLK_LEFT, SDLK_RIGHT);
+    my_input_bind_key_pair(app->input, "move_y", SDLK_s, SDLK_w);
+    my_input_bind_key_pair(app->input, "move_y", SDLK_DOWN, SDLK_UP);
+    my_input_bind_key(app->input, "pause", SDLK_ESCAPE);
+    my_input_bind_key(app->input, "debug", SDLK_F3);
+    my_input_bind_key(app->input, "reset", SDLK_r);
+    my_input_bind_key(app->input, "follow", SDLK_c);
+    my_input_bind_key(app->input, "camera_reset", SDLK_z);
+    my_input_bind_key_pair(app->input, "camera_zoom", SDLK_MINUS, SDLK_EQUALS);
+    my_input_bind_key_pair(app->input, "camera_yaw", SDLK_q, SDLK_e);
+    my_input_bind_key(app->input, "confirm", SDLK_RETURN);
+    my_input_bind_key(app->input, "confirm", SDLK_SPACE);
+    my_input_bind_gamepad_axis(app->input, "move_x",
+                               SDL_CONTROLLER_AXIS_LEFTX, 0);
+    my_input_bind_gamepad_axis(app->input, "move_y",
+                               SDL_CONTROLLER_AXIS_LEFTY, 1);
+    my_input_bind_gamepad_button(app->input, "reset",
+                                 SDL_CONTROLLER_BUTTON_Y);
+    my_input_bind_gamepad_button(app->input, "pause",
+                                 SDL_CONTROLLER_BUTTON_START);
+
+    if (!demo_build_ui(app)) {
+        printf("[demo] UI creation failed: %s\n", SDL_GetError());
+        demo_free(app);
+        return NULL;
+    }
+
+    if (!demo_make_menu(app, my_game_scene(app->game))) {
+        demo_free(app);
+        return NULL;
+    }
+    my_scene_set_ops(app->menu_scene, &g_menu_ops, app);
+
+    app->resize_listener = my_object_listen(
+        &app->window->base.base, MY_EV_MASK(MY_EV_RESIZE), 0,
+        demo_window_event, app);
+    app->escape_listener = my_object_listen(
+        &app->window->base.base, MY_EV_MASK(MY_EV_KEY_DOWN), 500,
+        demo_escape_gate, app);
+    my_game_set_world_draw(app->game, demo_world_draw, app);
+    my_game_set_before_present(app->game, demo_before_present, app);
+    demo_layout_ui(app);
+    return app;
+}
+
+static int run_demo(int frames, const char* shot_path) {
+    demo_app* app;
     int rc;
 
-    game = my_game_new("microYoukai - WASD move | C follow | Z camera | Settings | ESC quit",
-                       WIN_PIXEL_W, WIN_PIXEL_H);
-    if (game == NULL) {
-        show_fatal("窗口创建失败（可能缺少显卡驱动）", SDL_GetError());
+    app = demo_create();
+    if (app == NULL) {
+        char message[512];
+        const char* detail = SDL_GetError();
+
+        printf("[demo] initialization failed: %s\n", detail);
+        snprintf(message, sizeof(message), "初始化失败\n\n%s", detail);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "microYoukai",
+                                 message, NULL);
         return 1;
     }
+    app->shot_path = shot_path;
 
-    scene = demo_create(game, texture_path);
-    if (scene == NULL) {
-        show_fatal("初始化失败", SDL_GetError());
-        my_game_free(game);
-        return 1;
-    }
-    if (start_settings) {
-        demo_settings_show(scene, 1);
-    }
-
-    my_game_set_update(game, demo_game_update, scene);
-    my_game_set_world_draw(game, demo_world_draw, scene);
-    scene->shot_path = shot_path;
-    my_game_set_before_present(game, demo_before_present, scene);
-
-    printf("=== microYoukai interactive demo ===\n");
-    printf("  GL     : %s\n", my_renderer_gl_version(scene->renderer));
-    printf("  device : %s\n", my_renderer_gl_renderer(scene->renderer));
-    printf("  view   : %.2f x %.2f m (ppm %.2f)\n",
-           scene->window->base.width, scene->window->base.height,
-           my_window_ppm(scene->window));
+    printf("=== microYoukai scene demo ===\n");
+    printf("  version: %s (%#06x)\n", my_version_string(), my_version_number());
+    printf("  GL     : %s\n", my_renderer_gl_version(app->renderer));
+    printf("  device : %s\n", my_renderer_gl_renderer(app->renderer));
     printf("  MSAA   : %d samples, vsync %s\n",
-           my_window_msaa_samples(scene->window),
-           my_window_vsync(scene->window) ? "on" : "off");
+           my_window_msaa_samples(app->window),
+           my_window_vsync(app->window) ? "on" : "off");
+    printf("  scene  : start menu (root); Start replaces it with the world\n");
     printf("--- controls ---\n");
-    printf("  W A S D / arrow keys : move the checker square\n");
-    printf("  left stick           : move (gamepad; Y resets)\n");
-    printf("  click the 3 color buttons : retint the square (console logs)\n");
-    printf("  drag the bottom slider    : resize the square\n");
-    printf("  C / Z                     : camera follow / reset\n");
-    printf("  + - / wheel               : camera zoom (visible height)\n");
-    printf("  Q / E                     : camera yaw (roll)\n");
-    printf("  top-right Settings        : open the pixel UI settings menu\n");
-    printf("  R / Y : reset        ESC : close settings / quit\n");
+    printf("  Enter / Start Game       : enter the world scene\n");
+    printf("  WASD / arrows / left stick : move\n");
+    printf("  ESC / gamepad Start      : pause modal (block update + input)\n");
+    printf("  F3                       : toggle additive debug scene\n");
+    printf("  C / Z                    : camera follow / reset\n");
+    printf("  +/- / wheel              : camera zoom\n");
+    printf("  Q / E                    : camera yaw\n");
+    printf("  R / gamepad Y            : reset world\n");
     printf("----------------\n");
 
-    rc = my_game_run_frames(game, frames);
+    rc = my_game_run_frames(app->game, frames);
 
-    printf("[demo] frames=%lu, objects=%d, draw calls=%d\n",
-           my_game_frame_count(game), my_renderer_object_count(scene->renderer),
-           my_renderer_draw_calls(scene->renderer));
-    printf("[demo] player clicks=%u, slider=%.2f\n",
-           scene->player_clicks, my_slider_value(scene->slider));
+    printf("[demo] frames=%lu, scenes=%d, updates(menu=%lu play=%lu pause=%lu debug=%lu)\n",
+           my_game_frame_count(app->game), my_game_scene_count(app->game),
+           app->menu_scene != NULL ? my_scene_update_count(app->menu_scene) : 0,
+           app->play_scene != NULL ? my_scene_update_count(app->play_scene) : 0,
+           app->pause_scene != NULL ? my_scene_update_count(app->pause_scene) : 0,
+           app->debug_scene != NULL ? my_scene_update_count(app->debug_scene) : 0);
+    printf("[demo] score=%d, clicks=%d, overlay=%s, paused=%s\n",
+           app->score, app->player_clicks,
+           app->overlay_on ? "on" : "off",
+           app->game_paused ? "yes" : "no");
 
-    demo_free(scene);
-    my_game_free(game);
+    demo_free(app);
     return rc == MY_OK ? 0 : 1;
 }
 
 /* ==========================================================================
- * 自动交互测试（--autotest）
- * 用 SDL_PushEvent 注入输入，不需要人点；返回非 0 表示有失败
+ * 三、自动测试
+ *
+ * 覆盖：
+ *   - 场景生命周期（enter/update/pause/resume/leave、幂等）
+ *   - 根场景替换、延迟生效、栈顶/栈底/数量查询
+ *   - modal：暂停下层 update、输入屏障、下层仍渲染
+ *   - additive：并行 update、输入自上而下、消费后停止
+ *   - 替换整个栈（modal 上的 Main Menu）
+ *   - UI 按钮与场景切换联动、相机跟随、截图
  * ========================================================================== */
 static int auto_fail = 0;
-
-static int capture_calls;
-static int target_calls;
-static int capture_phase_ok;
-static int target_phase_ok;
-static int capture_before_target;
-
-static int capture_probe(my_object* self, my_event* ev, void* userdata) {
-    (void)self;
-    (void)userdata;
-    if (ev->type == MY_EV_MOUSE_DOWN) {
-        capture_calls++;
-        if (ev->phase == MY_EV_PHASE_CAPTURE) {
-            capture_phase_ok = 1;
-        }
-        if (target_calls == 0) {
-            capture_before_target = 1;
-        }
-    }
-    return MY_EV_CONTINUE;
-}
-
-static int target_probe(my_object* self, my_event* ev, void* userdata) {
-    (void)self;
-    (void)userdata;
-    if (ev->type == MY_EV_MOUSE_DOWN) {
-        target_calls++;
-        if (ev->phase == MY_EV_PHASE_TARGET) {
-            target_phase_ok = 1;
-        }
-    }
-    return MY_EV_CONTINUE;
-}
-
-static int capture_eat(my_object* self, my_event* ev, void* userdata) {
-    (void)self;
-    (void)userdata;
-    if (ev->type == MY_EV_MOUSE_DOWN) {
-        capture_calls++;
-        return MY_EV_CONSUMED;
-    }
-    return MY_EV_CONTINUE;
-}
 
 static void auto_check(int cond, const char* name) {
     printf("[%s] %s\n", cond ? " OK " : "FAIL", name);
     if (!cond) {
         auto_fail++;
+    }
+}
+
+typedef struct scene_probe {
+    int id;
+    int enter;
+    int leave;
+    int pause;
+    int resume;
+    int update;
+    int key_events;
+    int consume_key;
+    int order[8];
+    int order_count;
+    double last_dt;
+} scene_probe;
+
+static void probe_enter(my_scene* self) {
+    scene_probe* probe = (scene_probe*)my_scene_userdata(self);
+
+    if (probe != NULL) {
+        probe->enter++;
+    }
+}
+
+static void probe_leave(my_scene* self) {
+    scene_probe* probe = (scene_probe*)my_scene_userdata(self);
+
+    if (probe != NULL) {
+        probe->leave++;
+    }
+}
+
+static void probe_pause(my_scene* self) {
+    scene_probe* probe = (scene_probe*)my_scene_userdata(self);
+
+    if (probe != NULL) {
+        probe->pause++;
+    }
+}
+
+static void probe_resume(my_scene* self) {
+    scene_probe* probe = (scene_probe*)my_scene_userdata(self);
+
+    if (probe != NULL) {
+        probe->resume++;
+    }
+}
+
+static void probe_update(my_scene* self, double dt) {
+    scene_probe* probe = (scene_probe*)my_scene_userdata(self);
+
+    if (probe != NULL) {
+        probe->update++;
+        probe->last_dt = dt;
+    }
+}
+
+static int probe_key(my_object* self, my_event* ev, void* userdata) {
+    scene_probe* probe = (scene_probe*)userdata;
+
+    (void)self;
+    (void)ev;
+    if (probe != NULL) {
+        probe->key_events++;
+        if (probe->order_count < (int)(sizeof(probe->order) / sizeof(probe->order[0]))) {
+            probe->order[probe->order_count++] = probe->id;
+        }
+        if (probe->consume_key) {
+            return MY_EV_CONSUMED;
+        }
+    }
+    return MY_EV_CONTINUE;
+}
+
+static const my_scene_ops g_probe_ops = {
+    probe_enter, probe_leave, probe_pause, probe_resume, probe_update
+};
+
+static my_scene* probe_scene(my_window* window, const char* name,
+                             scene_probe* probe, int id) {
+    my_scene* scene = my_scene_new(window, name);
+
+    if (scene != NULL) {
+        memset(probe, 0, sizeof(*probe));
+        probe->id = id;
+        my_scene_set_ops(scene, &g_probe_ops, probe);
+    }
+    return scene;
+}
+
+static void drain_sdl_events(void) {
+    SDL_Event ev;
+
+    SDL_PumpEvents();
+    while (SDL_PollEvent(&ev)) {
     }
 }
 
@@ -1361,7 +1670,8 @@ static int push_mouse_pixel(my_window* self, Uint32 type, int px, int py,
     return SDL_PushEvent(&e) == 1 ? 0 : -1;
 }
 
-static int push_mouse(my_window* self, Uint32 type, double wx, double wy, int button) {
+static int push_mouse(my_window* self, Uint32 type, double wx, double wy,
+                      int button) {
     int px = 0;
     int py = 0;
 
@@ -1380,31 +1690,6 @@ static int push_key(my_window* self, Uint32 type, int key) {
     e.key.keysym.sym = key;
     e.key.keysym.scancode = SDL_GetScancodeFromKey(key);
     e.key.repeat = 0;
-    return SDL_PushEvent(&e) == 1 ? 0 : -1;
-}
-
-/* 合成手柄事件：没有真实设备也能测输入映射 */
-static int push_gamepad_button(my_window* self, int button, int down) {
-    SDL_Event e;
-
-    (void)self;
-    memset(&e, 0, sizeof(e));
-    e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
-    e.cbutton.which = 0;
-    e.cbutton.button = (Uint8)button;
-    e.cbutton.state = down ? SDL_PRESSED : SDL_RELEASED;
-    return SDL_PushEvent(&e) == 1 ? 0 : -1;
-}
-
-static int push_gamepad_axis(my_window* self, int axis, int value) {
-    SDL_Event e;
-
-    (void)self;
-    memset(&e, 0, sizeof(e));
-    e.type = SDL_CONTROLLERAXISMOTION;
-    e.caxis.which = 0;
-    e.caxis.axis = (Uint8)axis;
-    e.caxis.value = (Sint16)value;
     return SDL_PushEvent(&e) == 1 ? 0 : -1;
 }
 
@@ -1429,663 +1714,588 @@ static int click_ui_button(my_window* self, my_ui_button* button) {
     return 0;
 }
 
-static int drag_ui_slider(my_window* self, my_ui_slider* slider, double value) {
-    double x;
-    double y;
+static void dispatch_key(my_game* game, int key) {
+    my_event ev;
 
-    if (slider == NULL) {
-        return -1;
-    }
-    x = my_game_obj_world_x(&slider->base.base) +
-        value * slider->base.base.width;
-    y = my_game_obj_world_y(&slider->base.base) -
-        0.5 * slider->base.base.height;
-
-    if (push_mouse(self, SDL_MOUSEMOTION, x, y, 0) != 0) return -1;
-    my_window_pump(self);
-    if (push_mouse(self, SDL_MOUSEBUTTONDOWN, x, y, 1) != 0) return -1;
-    my_window_pump(self);
-    if (push_mouse(self, SDL_MOUSEBUTTONUP, x, y, 1) != 0) return -1;
-    my_window_pump(self);
-    return 0;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = MY_EV_KEY_DOWN;
+    ev.key = key;
+    (void)my_game_dispatch_event(game, &ev);
 }
 
 static int run_autotest(void) {
+    demo_app* app;
     my_game* game;
-    my_window* self;
-    demo_scene* scene;
-    my_dispatcher* dispatcher;
-    my_dispatcher* world_dispatcher;
-    double px;
-    double py;
-    double knob_x;
-    double x_before;
-    double target_value;
-    unsigned int clicks_before;
+    my_window* window;
+    my_dispatcher* window_dispatcher;
+    my_camera* camera;
+    my_scene* root;
+    my_scene* pause;
+    my_scene* overlay;
+    scene_probe probe;
+    scene_probe probe_lower;
+    scene_probe probe_overlay;
+    scene_probe probe_modal;
+    my_listener* lower_listener;
+    my_listener* overlay_listener;
+    my_listener* modal_listener;
+    unsigned long updates;
+    double x0;
     int ok = 1;
 
-    game = my_game_new("microYoukai - autotest", WIN_PIXEL_W, WIN_PIXEL_H);
-    if (game == NULL) {
-        printf("[autotest] window failed: %s\n", SDL_GetError());
+    app = demo_create();
+    if (app == NULL) {
+        printf("[autotest] initialization failed: %s\n", SDL_GetError());
         return 1;
     }
-    self = my_game_window(game);
-    scene = demo_create(game, NULL);
-    if (scene == NULL) {
-        printf("[autotest] scene failed: %s\n", SDL_GetError());
-        my_game_free(game);
-        return 1;
-    }
-    my_game_set_world_draw(game, demo_world_draw, scene);
-    dispatcher = my_window_dispatcher(self);
-    world_dispatcher = my_scene_dispatcher(scene->world);
+    game = app->game;
+    window = app->window;
+    window_dispatcher = my_window_dispatcher(window);
+    camera = app->camera;
+    my_game_set_frame_delay(game, 0);
+
     printf("=== autotest ===\n");
+    drain_sdl_events();
 
-    if (scene->ui_help != NULL) {
-        auto_check(my_ui_label_valid(scene->ui_help) &&
-                   scene->ui_help->text != NULL &&
-                   my_text_pixel_width(scene->ui_help->text) > 0 &&
-                   my_text_pixel_height(scene->ui_help->text) > 0,
-                   "UI label rendered to a texture");
-    } else {
-        printf("[autotest] UI text skipped (no usable system font)\n");
-    }
+    auto_check(strcmp(my_version_string(), MY_VERSION_STRING) == 0 &&
+               my_version_number() == MY_VERSION_NUMBER,
+               "version string and number are consistent");
+    auto_check(my_game_scene_count(game) == 1, "initial stack has one root scene");
+    auto_check(my_game_scene(game) == app->menu_scene, "root is the menu scene");
+    auto_check(my_game_top_scene(game) == app->menu_scene, "top is the menu scene");
+    auto_check(my_camera_view_scene(app->view) == app->menu_scene,
+               "camera view is bound to root scene");
+    auto_check(my_game_scene_at(game, 0) == app->menu_scene &&
+               my_game_scene_at(game, 1) == NULL &&
+               my_game_scene_at(game, -1) == NULL,
+               "scene_at bounds and root index");
 
-    /* 先把 SDL 里启动阶段积压的事件（窗口显示/光标位置）排空，
-     * 否则它们会排在我们注入的事件之后，把 hover 覆盖掉。 */
-    SDL_PumpEvents();
+    auto_check(my_game_step(game) == MY_OK, "first frame runs");
+    root = app->menu_scene;
+    auto_check(root != NULL && my_scene_entered(root),
+               "root scene enters on first frame");
+    auto_check(my_scene_get_mode(root) == MY_SCENE_MODE_NORMAL,
+               "root mode is NORMAL");
+    auto_check(my_scene_update_count(root) >= 1,
+               "root scene update ran");
+    auto_check(my_game_obj_visible(&app->menu_ui->base) == 1 &&
+               my_game_obj_visible(&app->hud_ui->base) == 0 &&
+               my_game_obj_visible(&app->pause_ui->base) == 0,
+               "menu UI visible / HUD + pause hidden");
+    auto_check(app->menu_start != NULL && app->menu_quit != NULL,
+               "start and quit buttons exist");
+
+    (void)my_game_draw(game);
+    auto_check(my_renderer_screenshot(app->renderer, "obj/scene-menu.png") == MY_OK,
+               "menu screenshot saved");
+
+    /* ---- 纯场景生命周期 ---- */
     {
-        SDL_Event drain;
-        while (SDL_PollEvent(&drain)) {
-        }
+        my_scene* temp = probe_scene(window, "probe.lifecycle", &probe, 1);
+
+        auto_check(temp != NULL && !my_scene_entered(temp) &&
+                   my_scene_update_count(temp) == 0,
+                   "new scene starts outside the stack");
+        auto_check(my_scene_get_ops(temp) == &g_probe_ops &&
+                   my_scene_userdata(temp) == &probe,
+                   "scene ops and userdata are readable");
+        my_scene_update(temp, 0.25);
+        auto_check(probe.update == 0 && my_scene_update_count(temp) == 0,
+                   "update before enter is ignored");
+        my_scene_enter(temp);
+        my_scene_enter(temp);
+        auto_check(my_scene_entered(temp) && my_scene_active(temp) &&
+                   probe.enter == 1,
+                   "enter is idempotent");
+        my_scene_update(temp, 0.25);
+        auto_check(probe.update == 1 && my_scene_update_count(temp) == 1 &&
+                   fabs(probe.last_dt - 0.25) < 1e-9,
+                   "active update receives dt and counts");
+        my_scene_pause(temp);
+        my_scene_pause(temp);
+        auto_check(my_scene_paused(temp) && !my_scene_active(temp) &&
+                   probe.pause == 1,
+                   "pause is idempotent");
+        my_scene_update(temp, 0.25);
+        auto_check(probe.update == 1 && my_scene_update_count(temp) == 1,
+                   "paused scene does not update");
+        my_scene_resume(temp);
+        my_scene_resume(temp);
+        auto_check(!my_scene_paused(temp) && probe.resume == 1,
+                   "resume is idempotent");
+        my_scene_update(temp, 0.5);
+        auto_check(probe.update == 2 && my_scene_update_count(temp) == 2,
+                   "resume restores update");
+        my_scene_leave(temp);
+        my_scene_leave(temp);
+        auto_check(!my_scene_entered(temp) && probe.leave == 1,
+                   "leave is idempotent");
+        my_scene_update(temp, 0.5);
+        auto_check(probe.update == 2, "update after leave is ignored");
+        my_scene_destroy(temp);
     }
 
-    /* 1. 悬停 */
-    px = my_game_obj_world_x(&scene->buttons[0]->base);
-    py = my_game_obj_world_y(&scene->buttons[0]->base);
-    ok &= push_mouse(self, SDL_MOUSEMOTION, px, py, 0) == 0;
-    my_window_pump(self);
-    auto_check(my_button_hovered(scene->buttons[0]) == 1, "hover enters button 0");
-
-    /* 2. 按下 + 抬起 = 点击 */
-    clicks_before = my_button_clicks(scene->buttons[0]);
-    ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
-    my_window_pump(self);
-    auto_check(my_button_pressed(scene->buttons[0]) == 1, "button 0 pressed");
-    ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
-    my_window_pump(self);
-    auto_check(my_button_clicks(scene->buttons[0]) == clicks_before + 1,
-               "button 0 click counted");
-    auto_check(scene->player->render.r == scene->buttons[0]->base_r &&
-               scene->player->render.g == scene->buttons[0]->base_g,
-               "player color changed by button listener");
-    auto_check(my_dispatcher_focus(dispatcher) == &scene->camera_view->base.base,
-               "UI focus stays on camera view");
-    auto_check(my_dispatcher_focus(world_dispatcher) == &scene->buttons[0]->base,
-               "world focus moved to button 0");
-
-    /* 3. 移出后 hover 清除 */
-    ok &= push_mouse(self, SDL_MOUSEMOTION, 0.5, 0.5, 0) == 0;
-    my_window_pump(self);
-    auto_check(my_button_hovered(scene->buttons[0]) == 0, "hover leaves button 0");
-
-    /* 3b. 按下后拖出按钮再松手：不应该算点击 */
+    /* ---- 参数与栈边界 ---- */
+    auto_check(my_game_push_scene(game, NULL, MY_SCENE_MODE_ADDITIVE) == MY_EINVAL,
+               "push NULL scene rejected");
+    auto_check(my_game_pop_scene(game) == MY_EBUSY,
+               "cannot pop the root scene");
     {
-        unsigned int before = my_button_clicks(scene->buttons[0]);
+        my_scene* normal = probe_scene(window, "probe.normal", &probe, 2);
 
-        ok &= push_mouse(self, SDL_MOUSEMOTION, px, py, 0) == 0;
-        my_window_pump(self);
-        ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
-        my_window_pump(self);
-        ok &= push_mouse(self, SDL_MOUSEMOTION, 0.5, 0.5, 0) == 0;
-        my_window_pump(self);
-        ok &= push_mouse(self, SDL_MOUSEBUTTONUP, 0.5, 0.5, 1) == 0;
-        my_window_pump(self);
-        auto_check(my_button_clicks(scene->buttons[0]) == before,
-                   "release outside does not count as click");
-        auto_check(my_button_pressed(scene->buttons[0]) == 0,
-                   "button pressed state resets");
+        auto_check(normal != NULL &&
+                   my_game_push_scene(game, normal, MY_SCENE_MODE_NORMAL) ==
+                       MY_EINVAL,
+                   "push with NORMAL mode rejected");
+        my_scene_destroy(normal);
     }
 
-    /* 4. 输入映射 + 移动 */
-    my_input_begin_frame(scene->input);
-    ok &= push_key(self, SDL_KEYDOWN, SDLK_d) == 0;
-    my_window_pump(self);
-    auto_check(my_input_axis(scene->input, "move_x") > 0.9, "D maps to +move_x");
-    auto_check(my_input_pressed(scene->input, "move_x") == 1, "move_x pressed edge");
-    x_before = my_game_obj_world_x(scene->player);
-    demo_update(scene, 0.2);
-    auto_check(my_game_obj_world_x(scene->player) > x_before + 0.1,
-               "player moved right by input axis");
-    ok &= push_key(self, SDL_KEYUP, SDLK_d) == 0;
-    my_window_pump(self);
-    auto_check(my_input_axis(scene->input, "move_x") == 0.0, "D release clears axis");
+    /* ---- 根场景替换（延迟） ---- */
+    auto_check(click_ui_button(window, app->menu_start) == 0,
+               "start button click injected");
+    auto_check(app->play_scene != NULL, "start created the world scene");
+    auto_check(my_game_scene_count(game) == 1 &&
+               my_game_scene(game) == app->menu_scene,
+               "replace is deferred until frame end");
+    auto_check(my_scene_entered(app->menu_scene),
+               "old root remains alive during deferral");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "scene changes apply explicitly");
+    root = app->play_scene;
+    auto_check(my_game_scene_count(game) == 1 && my_game_scene(game) == root,
+               "world scene replaces the menu root");
+    auto_check(app->menu_scene == NULL, "menu leave callback ran");
+    auto_check(my_scene_entered(root) && !my_scene_paused(root),
+               "new root is entered and active");
+    auto_check(my_camera_view_scene(app->view) == root,
+               "camera view rebound to new root");
+    auto_check(my_game_replace_scene(game, root) == MY_EBUSY,
+               "replace with the active root is rejected");
+    auto_check(my_game_obj_visible(&app->menu_ui->base) == 0 &&
+               my_game_obj_visible(&app->hud_ui->base) == 1,
+               "menu UI hidden / HUD visible after enter");
+    auto_check(app->player != NULL && my_game_obj_world_x(app->player) == 6.4,
+               "world player created and reset");
 
-    /* 5. 滑块拖动（指针捕获 + 子节点冒泡） */
-    knob_x = my_game_obj_world_x(&scene->slider->base) +
-             (my_slider_value(scene->slider) - 0.5) *
-             (scene->slider->base.width - scene->slider->knob_width);
-    ok &= push_mouse(self, SDL_MOUSEMOTION, knob_x, 1.2, 0) == 0;
-    my_window_pump(self);
-    ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, knob_x, 1.2, 1) == 0;
-    my_window_pump(self);
-    target_value = 0.85;
-    knob_x = my_game_obj_world_x(&scene->slider->base) +
-             (target_value - 0.5) *
-             (scene->slider->base.width - scene->slider->knob_width);
-    ok &= push_mouse(self, SDL_MOUSEMOTION, knob_x, 1.2, 0) == 0;
-    my_window_pump(self);
-    ok &= push_mouse(self, SDL_MOUSEBUTTONUP, knob_x, 1.2, 1) == 0;
-    my_window_pump(self);
-    auto_check(my_slider_value(scene->slider) > 0.80 &&
-               my_slider_value(scene->slider) < 0.90,
-               "slider drag updates value (capture works)");
-    auto_check(my_dispatcher_pressed(world_dispatcher) == NULL,
-               "capture released on mouse up");
+    (void)my_game_draw(game);
+    auto_check(my_renderer_screenshot(app->renderer, "obj/scene-world.png") == MY_OK,
+               "world screenshot saved");
 
-    /* 6. 点击玩家拿到焦点 */
-    px = my_game_obj_world_x(scene->player);
-    py = my_game_obj_world_y(scene->player);
-    ok &= push_mouse(self, SDL_MOUSEMOTION, px, py, 0) == 0;
-    my_window_pump(self);
-    ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
-    my_window_pump(self);
-    auto_check(my_dispatcher_focus(world_dispatcher) == scene->player,
-               "clicking player moves focus");
-    auto_check(scene->player_clicks == 1, "player instance listener fired");
-    ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
-    my_window_pump(self);
+    /* ---- 世界 update / 相机跟随 ---- */
+    my_input_begin_frame(app->input);
+    ok &= push_key(window, SDL_KEYDOWN, SDLK_d) == 0;
+    my_window_pump(window);
+    x0 = my_game_obj_world_x(app->player);
+    auto_check(my_game_step(game) == MY_OK, "world frame runs");
+    auto_check(my_game_obj_world_x(app->player) > x0 + 0.001,
+               "D moves the player in scene update");
+    ok &= push_key(window, SDL_KEYUP, SDLK_d) == 0;
+    my_window_pump(window);
 
-    /* 6b. capture 阶段：窗口先看到，目标随后 */
+    my_camera_follow(camera, app->player, 0.0);
+    my_camera_set_position(camera, 0.0, 0.0);
+    auto_check(my_game_step(game) == MY_OK, "camera follow frame runs");
+    auto_check(fabs(my_camera_world_x(camera) -
+                    my_game_obj_world_x(app->player)) < 0.01,
+               "camera follow updates after scene update");
+    my_camera_clear_follow(camera);
+    demo_camera_reset(app);
+
+    /* ---- modal：冻结 update + 输入屏障 ---- */
+    auto_check(app->hud_pause != NULL, "pause button exists");
+    auto_check(click_ui_button(window, app->hud_pause) == 0,
+               "pause button click injected");
+    auto_check(app->pause_scene != NULL &&
+               my_game_scene_count(game) == 1,
+               "modal push is deferred");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "modal push applied");
+    pause = app->pause_scene;
+    auto_check(my_game_scene_count(game) == 2 &&
+               my_game_top_scene(game) == pause,
+               "modal is top of the two-scene stack");
+    auto_check(my_scene_get_mode(pause) == MY_SCENE_MODE_MODAL,
+               "pause scene mode is MODAL");
+    auto_check(my_scene_paused(root), "root paused under modal");
+    auto_check(app->game_paused == 1, "play pause callback ran");
+    auto_check(my_scene_entered(pause) && !my_scene_paused(pause),
+               "modal itself is active");
+    auto_check(my_game_obj_visible(&app->pause_ui->base) == 1 &&
+               my_game_obj_visible(&app->hud_ui->base) == 1,
+               "pause UI shown while lower HUD remains rendered");
+    auto_check(my_camera_view_scene(app->view) == pause,
+               "camera view rebound to modal");
+
+    updates = my_scene_update_count(root);
     {
-        my_listener* cap = NULL;
-        my_listener* tgt = NULL;
+        unsigned long pause_before = my_scene_update_count(pause);
 
-        capture_calls = 0;
-        target_calls = 0;
-        capture_phase_ok = 0;
-        target_phase_ok = 0;
-        capture_before_target = 0;
-
-        cap = my_object_listen_capture(&scene->world->base.base,
-                                       MY_EV_MASK(MY_EV_MOUSE_DOWN),
-                                       500, capture_probe, NULL);
-        tgt = my_object_listen(&scene->player->base,
-                               MY_EV_MASK(MY_EV_MOUSE_DOWN),
-                               500, target_probe, NULL);
-
-        px = my_game_obj_world_x(scene->player);
-        py = my_game_obj_world_y(scene->player);
-        ok &= push_mouse(self, SDL_MOUSEMOTION, px, py, 0) == 0;
-        my_window_pump(self);
-        ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
-        my_window_pump(self);
-        ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
-        my_window_pump(self);
-
-        auto_check(cap != NULL && tgt != NULL,
-                   "capture and target listeners registered");
-        auto_check(capture_calls == 1 && target_calls == 1,
-                   "capture and target both run");
-        auto_check(capture_phase_ok && target_phase_ok && capture_before_target,
-                   "capture phase runs before target");
-
-        if (cap != NULL) {
-            my_object_unlisten(cap);
-        }
-        if (tgt != NULL) {
-            my_object_unlisten(tgt);
-        }
+        auto_check(my_game_step(game) == MY_OK, "modal frame runs");
+        auto_check(my_scene_update_count(root) == updates,
+                   "paused root does not update");
+        auto_check(my_scene_update_count(pause) > pause_before,
+                   "modal updates while lower scene is frozen");
     }
 
-    /* 6b-2. 捕获监听器可以消费事件，目标阶段不会执行 */
+    /* 注入世界事件：modal 下层场景不得接收该事件。 */
     {
-        my_listener* cap = NULL;
-        my_listener* tgt = NULL;
+        my_event ev;
+        int before = app->player_clicks;
 
-        capture_calls = 0;
-        target_calls = 0;
-        cap = my_object_listen_capture(&scene->world->base.base,
-                                       MY_EV_MASK(MY_EV_MOUSE_DOWN),
-                                       600, capture_eat, NULL);
-        tgt = my_object_listen(&scene->player->base,
-                               MY_EV_MASK(MY_EV_MOUSE_DOWN),
-                               600, target_probe, NULL);
+        memset(&ev, 0, sizeof(ev));
+        ev.type = MY_EV_MOUSE_DOWN;
+        ev.button = 1;
+        ev.wx = my_game_obj_world_x(app->player);
+        ev.wy = my_game_obj_world_y(app->player);
+        (void)my_game_dispatch_event(game, &ev);
+        auto_check(app->player_clicks == before,
+                   "modal input barrier stops lower world pointer events");
 
-        px = my_game_obj_world_x(scene->player);
-        py = my_game_obj_world_y(scene->player);
-        ok &= push_mouse(self, SDL_MOUSEMOTION, px, py, 0) == 0;
-        my_window_pump(self);
-        ok &= push_mouse(self, SDL_MOUSEBUTTONDOWN, px, py, 1) == 0;
-        my_window_pump(self);
-        ok &= push_mouse(self, SDL_MOUSEBUTTONUP, px, py, 1) == 0;
-        my_window_pump(self);
-
-        auto_check(capture_calls == 1 && target_calls == 0,
-                   "capture listener can consume before target");
-
-        if (cap != NULL) {
-            my_object_unlisten(cap);
-        }
-        if (tgt != NULL) {
-            my_object_unlisten(tgt);
-        }
+        memset(&probe_lower, 0, sizeof(probe_lower));
+        memset(&probe_modal, 0, sizeof(probe_modal));
+        probe_lower.id = 1;
+        probe_modal.id = 2;
+        lower_listener = my_object_listen(&root->base.base,
+                                          MY_EV_MASK(MY_EV_KEY_DOWN), 10,
+                                          probe_key, &probe_lower);
+        modal_listener = my_object_listen(&pause->base.base,
+                                          MY_EV_MASK(MY_EV_KEY_DOWN), 10,
+                                          probe_key, &probe_modal);
+        dispatch_key(game, SDLK_x);
+        auto_check(probe_modal.key_events == 1 &&
+                   probe_lower.key_events == 0,
+                   "modal receives key first; lower scene blocked");
+        if (lower_listener != NULL) my_object_unlisten(lower_listener);
+        if (modal_listener != NULL) my_object_unlisten(modal_listener);
     }
 
-    /* 6c. 拾取缓存：重复拾取不重排，位置变化后自动失效 */
+    (void)my_game_draw(game);
+    auto_check(my_renderer_screenshot(app->renderer, "obj/scene-modal.png") == MY_OK,
+               "modal screenshot saved (world still rendered below)");
+
+    /* ---- 恢复 ---- */
+    auto_check(click_ui_button(window, app->pause_resume) == 0,
+               "resume button click injected");
+    auto_check(my_game_scene_count(game) == 2,
+               "modal pop is deferred");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "modal pop applied");
+    auto_check(my_game_scene_count(game) == 1 &&
+               my_game_top_scene(game) == root,
+               "root returns to top after pop");
+    auto_check(!my_scene_paused(root) && app->game_paused == 0,
+               "root resumed and play resume callback ran");
+    auto_check(my_game_obj_visible(&app->pause_ui->base) == 0,
+               "pause UI hidden on leave");
+    updates = my_scene_update_count(root);
+    auto_check(my_game_step(game) == MY_OK &&
+               my_scene_update_count(root) == updates + 1,
+               "root updates again after resume");
+
+    /* ---- ESC 在 UI 焦点下仍然有效（窗口 ESC 闸门，而不是只在 camera view） ---- */
+    auto_check(click_ui_button(window, app->hud_pause) == 0 &&
+               my_game_apply_scene_changes(game) == MY_OK &&
+               my_game_scene_count(game) == 2,
+               "pause reopened for UI-focus ESC test");
+    ok &= push_mouse_pixel(window, SDL_MOUSEMOTION, 5, 5, 0) == 0;
+    my_window_pump(window);
+    ok &= push_mouse_pixel(window, SDL_MOUSEBUTTONDOWN, 5, 5, 1) == 0;
+    my_window_pump(window);
+    ok &= push_mouse_pixel(window, SDL_MOUSEBUTTONUP, 5, 5, 1) == 0;
+    my_window_pump(window);
+    auto_check(my_dispatcher_focus(window_dispatcher) ==
+                   &app->pause_backdrop->base.base,
+               "pause backdrop takes UI focus");
+    ok &= push_key(window, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
+    auto_check(my_game_step(game) == MY_OK,
+               "ESC with UI focus frame runs");
+    auto_check(my_game_scene_count(game) == 1 &&
+               app->pause_scene == NULL &&
+               my_window_should_close(window) == 0,
+               "window ESC gate resumes modal with UI focus");
+    ok &= push_key(window, SDL_KEYUP, SDLK_ESCAPE) == 0;
+    my_window_pump(window);
+
+    /* ---- ESC：键盘同样走场景 update，而不是硬编码到 UI ---- */
+    ok &= push_key(window, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
+    auto_check(my_game_step(game) == MY_OK,
+               "ESC pause frame runs");
+    auto_check(app->pause_scene != NULL &&
+               my_game_scene_count(game) == 2 &&
+               my_scene_paused(root),
+               "ESC opens the modal pause scene");
+    ok &= push_key(window, SDL_KEYUP, SDLK_ESCAPE) == 0;
+    ok &= push_key(window, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
+    auto_check(my_game_step(game) == MY_OK,
+               "ESC resume frame runs");
+    auto_check(my_game_scene_count(game) == 1 &&
+               !my_scene_paused(root) && app->pause_scene == NULL,
+               "ESC closes the modal and resumes the root");
+    ok &= push_key(window, SDL_KEYUP, SDLK_ESCAPE) == 0;
+    my_window_pump(window);
+
+    /* ---- additive：并行 update + 输入自上而下 ---- */
+    overlay = probe_scene(window, "probe.overlay", &probe_overlay, 7);
+    auto_check(overlay != NULL &&
+               my_game_push_scene(game, overlay, MY_SCENE_MODE_ADDITIVE) == MY_OK,
+               "additive push queued");
+    auto_check(my_game_push_scene(game, overlay, MY_SCENE_MODE_ADDITIVE) ==
+                   MY_EBUSY,
+               "same scene cannot be queued twice");
+    auto_check(my_game_scene_count(game) == 1, "additive push is deferred");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "additive push applied");
+    auto_check(my_game_scene_count(game) == 2 &&
+               my_game_top_scene(game) == overlay,
+               "additive scene is on top");
+    auto_check(!my_scene_paused(root) && !my_scene_paused(overlay),
+               "additive leaves both scenes active");
+    auto_check(my_scene_get_mode(overlay) == MY_SCENE_MODE_ADDITIVE,
+               "overlay mode is ADDITIVE");
+    auto_check(my_game_push_scene(game, overlay, MY_SCENE_MODE_ADDITIVE) ==
+                   MY_EBUSY,
+               "active scene cannot be pushed again");
+    auto_check(my_camera_view_scene(app->view) == overlay,
+               "camera view follows additive top");
+
     {
-        my_game_obj* hit;
-        double ox;
-        double oy;
-        unsigned int before;
+        unsigned long root_before = my_scene_update_count(root);
+        unsigned long overlay_before = my_scene_update_count(overlay);
 
-        ox = my_game_obj_world_x(scene->player);
-        oy = my_game_obj_world_y(scene->player);
-
-        hit = my_dispatcher_pick(world_dispatcher, ox, oy);
-        auto_check(hit == scene->player, "pick cache finds the player");
-        before = my_dispatcher_pick_rebuilds(world_dispatcher);
-
-        hit = my_dispatcher_pick(world_dispatcher, ox, oy);
-        auto_check(hit == scene->player &&
-                   my_dispatcher_pick_rebuilds(world_dispatcher) == before,
-                   "pick cache reused for repeated picks");
-
-        my_game_obj_set_position(scene->player, ox + 1.0, oy);
-        auto_check(my_dispatcher_pick(world_dispatcher, ox, oy) != scene->player,
-                   "pick cache invalidated by object move");
-        auto_check(my_dispatcher_pick(world_dispatcher, ox + 1.0, oy) == scene->player,
-                   "pick cache finds object at new position");
-        auto_check(my_dispatcher_pick_rebuilds(world_dispatcher) > before,
-                   "pick cache rebuilt after move");
-
-        my_game_obj_set_position(scene->player, ox, oy);
+        auto_check(my_game_step(game) == MY_OK, "additive frame runs");
+        auto_check(my_scene_update_count(root) == root_before + 1 &&
+                   my_scene_update_count(overlay) == overlay_before + 1,
+                   "additive and root both update");
     }
 
-    /* 6d. 手柄映射：用合成 SDL 事件，不需要真实设备 */
-    my_input_begin_frame(scene->input);
-    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTX, 32767) == 0;
-    my_window_pump(self);
-    auto_check(my_input_axis(scene->input, "move_x") > 0.9,
-               "left stick maps to +move_x");
+    memset(&probe_lower, 0, sizeof(probe_lower));
+    memset(&probe_overlay, 0, sizeof(probe_overlay));
+    probe_lower.id = 1;
+    probe_overlay.id = 2;
+    lower_listener = my_object_listen(&root->base.base,
+                                      MY_EV_MASK(MY_EV_KEY_DOWN), 10,
+                                      probe_key, &probe_lower);
+    overlay_listener = my_object_listen(&overlay->base.base,
+                                        MY_EV_MASK(MY_EV_KEY_DOWN), 10,
+                                        probe_key, &probe_overlay);
+    dispatch_key(game, SDLK_y);
+    auto_check(probe_overlay.key_events == 1 &&
+               probe_lower.key_events == 1 &&
+               probe_overlay.order_count == 1 &&
+               probe_overlay.order[0] == 2 &&
+               probe_lower.order_count == 1 &&
+               probe_lower.order[0] == 1,
+               "input goes top-down through additive scenes");
 
-    my_input_begin_frame(scene->input);
-    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTX, 0) == 0;
-    my_window_pump(self);
-    auto_check(my_input_axis(scene->input, "move_x") == 0.0,
-               "left stick release clears axis");
+    memset(&probe_lower, 0, sizeof(probe_lower));
+    memset(&probe_overlay, 0, sizeof(probe_overlay));
+    probe_lower.id = 1;
+    probe_overlay.id = 2;
+    probe_overlay.consume_key = 1;
+    dispatch_key(game, SDLK_y);
+    auto_check(probe_overlay.key_events == 1 &&
+               probe_lower.key_events == 0,
+               "consumed event stops before lower scene");
+    if (lower_listener != NULL) my_object_unlisten(lower_listener);
+    if (overlay_listener != NULL) my_object_unlisten(overlay_listener);
 
-    my_input_begin_frame(scene->input);
-    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTY, -32767) == 0;
-    my_window_pump(self);
-    auto_check(my_input_axis(scene->input, "move_y") > 0.9,
-               "left stick Y is inverted for +move_y");
-    my_input_begin_frame(scene->input);
-    ok &= push_gamepad_axis(self, SDL_CONTROLLER_AXIS_LEFTY, 0) == 0;
-    my_window_pump(self);
-
-    my_input_begin_frame(scene->input);
-    ok &= push_gamepad_button(self, SDL_CONTROLLER_BUTTON_Y, 1) == 0;
-    my_window_pump(self);
-    auto_check(my_input_pressed(scene->input, "reset") == 1 &&
-               my_input_down(scene->input, "reset") == 1,
-               "gamepad Y maps to reset");
-    ok &= push_gamepad_button(self, SDL_CONTROLLER_BUTTON_Y, 0) == 0;
-    my_window_pump(self);
-    auto_check(my_input_released(scene->input, "reset") == 1 &&
-               my_input_down(scene->input, "reset") == 0,
-               "gamepad Y release clears reset");
-
-    /* 6e. 像素 UI：Reset 按钮 */
-    if (scene->ui_reset != NULL) {
-        unsigned int before = my_ui_button_clicks(scene->ui_reset);
-
-        my_game_obj_set_position(scene->player, 3.0, 3.0);
-        my_slider_set_value(scene->slider, 0.9);
-        if (scene->settings_speed != NULL) {
-            my_ui_slider_set_value(scene->settings_speed, 0.8);
-        }
-        if (scene->settings_scale != NULL) {
-            my_ui_slider_set_value(scene->settings_scale, 0.9);
-        }
-        my_ui_update(scene->ui);
-
-        ok &= click_ui_button(self, scene->ui_reset) == 0;
-
-        auto_check(my_game_obj_world_x(scene->player) == 10.0 &&
-                   my_slider_value(scene->slider) == 0.5 &&
-                   (scene->settings_speed == NULL ||
-                    my_ui_slider_value(scene->settings_speed) == 0.5) &&
-                   (scene->settings_scale == NULL ||
-                    my_ui_slider_value(scene->settings_scale) == 0.5) &&
-                   scene->move_speed == 4.5,
-                   "UI reset button resets state");
-        auto_check(my_ui_button_clicks(scene->ui_reset) == before + 1,
-                   "UI button click counted");
-    }
-
-    /* 6f. 像素 UI：设置菜单（打开、滑块、开关、ESC、关闭） */
-    if (scene->settings_ui != NULL && scene->ui_settings != NULL) {
-        int grid_before = scene->show_grid;
-
-        ok &= click_ui_button(self, scene->ui_settings) == 0;
-        auto_check(scene->settings_open == 1,
-                   "settings button opens the menu");
-
-        if (scene->settings_speed != NULL) {
-            ok &= drag_ui_slider(self, scene->settings_speed, 0.85) == 0;
-            auto_check(my_ui_slider_value(scene->settings_speed) > 0.8 &&
-                       my_ui_slider_value(scene->settings_speed) < 0.9,
-                       "settings speed slider drags");
-        }
-
-        if (scene->settings_scale != NULL) {
-            ok &= drag_ui_slider(self, scene->settings_scale, 0.75) == 0;
-            my_input_begin_frame(scene->input);
-            demo_update(scene, 0.0);
-            auto_check(my_slider_value(scene->slider) > 0.7 &&
-                       my_slider_value(scene->slider) < 0.8,
-                       "settings scale mirrors world slider");
-            auto_check(scene->move_speed > 6.0,
-                       "settings speed affects movement");
-        }
-
-        if (scene->settings_grid != NULL) {
-            ok &= click_ui_button(self, scene->settings_grid) == 0;
-            auto_check(scene->show_grid != grid_before,
-                       "settings grid toggle flips");
-            ok &= click_ui_button(self, scene->settings_grid) == 0;
-            auto_check(scene->show_grid == grid_before,
-                       "settings grid toggle restores");
-        }
-
-        if (scene->settings_fullscreen != NULL) {
-            double vx0 = 0.0, vy0 = 0.0, vx1 = 0.0, vy1 = 0.0;
-
-            ok &= click_ui_button(self, scene->settings_fullscreen) == 0;
-            auto_check(scene->fullscreen_on == 1 &&
-                       (SDL_GetWindowFlags(self->window) & SDL_WINDOW_FULLSCREEN) != 0,
-                       "settings fullscreen enters fullscreen");
-            demo_draw(scene);
-            my_camera_view_visible_rect(scene->camera_view,
-                                        &vx0, &vy0, &vx1, &vy1);
-            auto_check(my_game_obj_world_y(&scene->buttons[0]->base) + 0.45 < vy1 &&
-                       my_game_obj_world_y(&scene->buttons[0]->base) - 0.45 > vy0 &&
-                       my_game_obj_world_x(&scene->buttons[0]->base) - 0.8 > vx0 &&
-                       my_game_obj_world_x(&scene->buttons[0]->base) + 0.8 < vx1,
-                       "world buttons stay in fullscreen camera view");
-            auto_check(scene->camera_view->pw == (double)self->pixel_width &&
-                       scene->camera_view->ph == (double)self->pixel_height,
-                       "fullscreen camera view covers the whole window");
-            (void)my_renderer_screenshot(scene->renderer, "obj/fullscreen.png");
-            ok &= click_ui_button(self, scene->settings_fullscreen) == 0;
-            auto_check(scene->fullscreen_on == 0 &&
-                       (SDL_GetWindowFlags(self->window) & SDL_WINDOW_FULLSCREEN) == 0,
-                       "settings fullscreen exits fullscreen");
-        }
-
-        ok &= push_key(self, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
-        my_window_pump(self);
-        auto_check(scene->settings_open == 0 &&
-                   my_window_should_close(self) == 0,
-                   "ESC closes settings, not the game");
-
-        ok &= click_ui_button(self, scene->ui_settings) == 0;
-        auto_check(scene->settings_open == 1, "settings menu reopens");
-        ok &= click_ui_button(self, scene->settings_close) == 0;
-        auto_check(scene->settings_open == 0, "close button hides settings");
-
-        if (scene->settings_speed != NULL) {
-            my_ui_slider_set_value(scene->settings_speed, 0.5);
-        }
-        if (scene->settings_scale != NULL) {
-            my_ui_slider_set_value(scene->settings_scale, 0.5);
-        }
-        my_slider_set_value(scene->slider, 0.5);
-        scene->move_speed = 4.5;
-    }
-
-    /* 6g. 相机：屏幕/世界映射、缩放、旋转、UI 不受影响 */
+    /* ---- modal 盖在 additive 上：两层都暂停，只收 modal ---- */
+    memset(&probe_modal, 0, sizeof(probe_modal));
     {
-        double wx = 0.0, wy = 0.0, sx = 0.0, sy = 0.0;
-        double vx0 = 0.0, vy0 = 0.0, vx1 = 0.0, vy1 = 0.0;
+        my_scene* extra = probe_scene(window, "probe.topmodal", &probe_modal, 9);
 
-        demo_camera_reset(scene);
-        my_ui_update(scene->ui);
+        auto_check(extra != NULL &&
+                   my_game_push_scene(game, extra, MY_SCENE_MODE_MODAL) == MY_OK,
+                   "second modal queued over additive");
+        auto_check(my_game_apply_scene_changes(game) == MY_OK,
+                   "second modal applied");
+        auto_check(my_game_scene_count(game) == 3,
+                   "stack has root + additive + modal");
+        auto_check(my_scene_paused(root) && my_scene_paused(overlay),
+                   "both lower scenes paused by top modal");
+        auto_check(!my_scene_paused(extra), "top modal itself active");
 
-        my_camera_view_pixel_to_world(scene->camera_view, 400.0, 300.0,
-                                      &wx, &wy);
-        auto_check(fabs(wx - DEMO_WORLD_W * 0.5) < 0.01 &&
-                   fabs(wy - DEMO_WORLD_H * 0.5) < 0.01,
-                   "camera center maps to view center");
+        memset(&probe_lower, 0, sizeof(probe_lower));
+        memset(&probe_overlay, 0, sizeof(probe_overlay));
+        probe_lower.id = 1;
+        probe_overlay.id = 2;
+        lower_listener = my_object_listen(&root->base.base,
+                                          MY_EV_MASK(MY_EV_KEY_DOWN), 10,
+                                          probe_key, &probe_lower);
+        overlay_listener = my_object_listen(&overlay->base.base,
+                                            MY_EV_MASK(MY_EV_KEY_DOWN), 10,
+                                            probe_key, &probe_overlay);
+        modal_listener = my_object_listen(&extra->base.base,
+                                          MY_EV_MASK(MY_EV_KEY_DOWN), 10,
+                                          probe_key, &probe_modal);
+        dispatch_key(game, SDLK_z);
+        auto_check(probe_modal.key_events == 1 &&
+                   probe_lower.key_events == 0 &&
+                   probe_overlay.key_events == 0,
+                   "top modal forms an input barrier for all lower layers");
+        if (lower_listener != NULL) my_object_unlisten(lower_listener);
+        if (overlay_listener != NULL) my_object_unlisten(overlay_listener);
+        if (modal_listener != NULL) my_object_unlisten(modal_listener);
 
-        my_camera_view_world_to_pixel(scene->camera_view,
-                                      DEMO_WORLD_W * 0.5,
-                                      DEMO_WORLD_H * 0.5, &sx, &sy);
-        auto_check(fabs(sx - 400.0) < 0.51 && fabs(sy - 300.0) < 0.51,
-                   "view center maps back to camera center");
+        {
+            unsigned long ru = my_scene_update_count(root);
+            unsigned long ou = my_scene_update_count(overlay);
+            unsigned long mu = my_scene_update_count(extra);
 
-        my_camera_set_view_height(scene->camera, 4.8);
-        my_ui_update(scene->ui);
-        my_camera_view_visible_rect(scene->camera_view,
-                                    &vx0, &vy0, &vx1, &vy1);
-        auto_check(fabs((vy1 - vy0) - 4.8) < 0.01 &&
-                   fabs((vx1 - vx0) - 6.4) < 0.01,
-                   "camera view height controls visible metres");
-        my_camera_view_world_to_pixel(scene->camera_view,
-                                      DEMO_WORLD_W * 0.5,
-                                      DEMO_WORLD_H * 0.5 + 1.2, &sx, &sy);
-        auto_check(fabs(sx - 400.0) < 0.51 && fabs(sy - 150.0) < 0.51,
-                   "zoom maps 1.2m above centre to 150px");
-    }
-
-    /* 6h. 相机移动后：世界点击按相机映射，UI 仍固定在屏幕上 */
-    {
-        double sx = 0.0, sy = 0.0;
-        unsigned int before;
-
-        demo_camera_reset(scene);
-        my_camera_set_position(scene->camera,
-                               my_game_obj_world_x(&scene->buttons[0]->base),
-                               my_game_obj_world_y(&scene->buttons[0]->base));
-        my_camera_set_view_height(scene->camera, 4.8);
-        my_ui_update(scene->ui);
-
-        my_camera_view_world_to_pixel(scene->camera_view,
-                                      my_game_obj_world_x(&scene->buttons[0]->base),
-                                      my_game_obj_world_y(&scene->buttons[0]->base),
-                                      &sx, &sy);
-        before = my_button_clicks(scene->buttons[0]);
-        ok &= push_mouse_pixel(self, SDL_MOUSEMOTION,
-                               (int)(sx + 0.5), (int)(sy + 0.5), 0) == 0;
-        my_window_pump(self);
-        ok &= push_mouse_pixel(self, SDL_MOUSEBUTTONDOWN,
-                               (int)(sx + 0.5), (int)(sy + 0.5), 1) == 0;
-        my_window_pump(self);
-        ok &= push_mouse_pixel(self, SDL_MOUSEBUTTONUP,
-                               (int)(sx + 0.5), (int)(sy + 0.5), 1) == 0;
-        my_window_pump(self);
-        auto_check(my_button_clicks(scene->buttons[0]) == before + 1,
-                   "camera-mapped world click reaches button 0");
-        auto_check(my_dispatcher_focus(dispatcher) ==
-                       &scene->camera_view->base.base,
-                   "camera view owns UI focus for world clicks");
-
-        /* UI 按钮的屏幕位置不受相机影响 */
-        demo_camera_reset(scene);
-        my_camera_set_position(scene->camera, -100.0, -100.0);
-        my_ui_update(scene->ui);
-        before = my_ui_button_clicks(scene->ui_reset);
-        ok &= click_ui_button(self, scene->ui_reset) == 0;
-        auto_check(my_ui_button_clicks(scene->ui_reset) == before + 1,
-                   "UI stays fixed and clickable while camera moves");
-        demo_camera_reset(scene);
-        my_ui_update(scene->ui);
-    }
-
-    /* 6i. 相机旋转：世界->像素->世界往返 */
-    {
-        double wx = 0.0, wy = 0.0;
-        double sx = 0.0, sy = 0.0;
-
-        demo_camera_reset(scene);
-        my_camera_set_rotation(scene->camera, 90.0);
-        my_ui_update(scene->ui);
-        my_camera_view_world_to_pixel(scene->camera_view, 7.4, 4.8, &sx, &sy);
-        my_camera_view_pixel_to_world(scene->camera_view, sx, sy, &wx, &wy);
-        auto_check(fabs(wx - 7.4) < 0.01 && fabs(wy - 4.8) < 0.01,
-                   "rotated camera pixel/world roundtrip");
-        auto_check(fabs(sx - 400.0) > 1.0 || fabs(sy - 300.0) > 1.0,
-                   "rotation actually changes the mapping");
-
-        my_camera_set_view_height(scene->camera, 7.2);
-        my_camera_set_rotation(scene->camera, 25.0);
-        my_ui_update(scene->ui);
-        demo_draw(scene);
-        (void)my_renderer_screenshot(scene->renderer, "obj/camera-rotated.png");
-
-        demo_camera_reset(scene);
-        my_ui_update(scene->ui);
-    }
-
-    /* 6j. 跟随、死区、边界 */
-    {
-        demo_camera_reset(scene);
-        my_camera_set_position(scene->camera, 0.0, 0.0);
-        my_camera_follow(scene->camera, scene->player, 0.0);
-        my_camera_update(scene->camera, 0.0);
-        auto_check(fabs(my_camera_world_x(scene->camera) -
-                        my_game_obj_world_x(scene->player)) < 0.01 &&
-                   fabs(my_camera_world_y(scene->camera) -
-                        my_game_obj_world_y(scene->player)) < 0.01,
-                   "camera follow snaps to target");
-
-        my_camera_set_position(scene->camera, 0.0, 0.0);
-        my_camera_set_deadzone(scene->camera, 4.0, 4.0);
-        my_camera_update(scene->camera, 0.0);
-        /* player 在 (10,2)：x 差 10 > 2，y 差 2 正好在死区边缘 */
-        auto_check(fabs(my_camera_world_x(scene->camera) - 8.0) < 0.01 &&
-                   fabs(my_camera_world_y(scene->camera) - 0.0) < 0.01,
-                   "camera deadzone limits follow");
-        my_camera_set_deadzone(scene->camera, 0.0, 0.0);
-        my_camera_clear_follow(scene->camera);
-
-        my_camera_set_bounds(scene->camera, -5.0, -5.0, 5.0, 5.0);
-        my_camera_set_position(scene->camera, 20.0, 20.0);
-        my_camera_update(scene->camera, 0.0);
-        auto_check(fabs(my_camera_world_x(scene->camera) - 5.0) < 0.01 &&
-                   fabs(my_camera_world_y(scene->camera) - 5.0) < 0.01,
-                   "camera bounds clamp the centre");
-        my_camera_clear_bounds(scene->camera);
-        demo_camera_reset(scene);
-        my_ui_update(scene->ui);
-    }
-
-    /* 6j-2. my_game 主循环：update 之后自动跑相机跟随 */
-    {
-        demo_camera_reset(scene);
-        my_camera_set_position(scene->camera, 0.0, 0.0);
-        my_camera_follow(scene->camera, scene->player, 0.0);
-        auto_check(my_game_step(game) == MY_OK, "my_game_step renders one frame");
-        auto_check(fabs(my_camera_world_x(scene->camera) -
-                        my_game_obj_world_x(scene->player)) < 0.01 &&
-                   fabs(my_camera_world_y(scene->camera) -
-                        my_game_obj_world_y(scene->player)) < 0.01,
-                   "my_game auto-updates camera follow");
-        my_camera_clear_follow(scene->camera);
-        demo_camera_reset(scene);
-        my_ui_update(scene->ui);
-    }
-
-    /* 6k. 多机位：同一 scene，两个 view 各用各的矩形/相机 */
-    {
-        my_camera* camera2 = my_camera_new("camera2");
-        my_camera_view* view2 = NULL;
-
-        if (camera2 != NULL) {
-            my_camera_set_position(camera2, 2.5, 8.0);
-            my_camera_set_view_height(camera2, 4.8);
-            view2 = my_camera_view_new(scene->ui, camera2, scene->world,
-                                        600.0, 450.0, 160.0, 120.0);
+            auto_check(my_game_step(game) == MY_OK, "stacked modal frame runs");
+            auto_check(my_scene_update_count(root) == ru &&
+                       my_scene_update_count(overlay) == ou &&
+                       my_scene_update_count(extra) == mu + 1,
+                       "only top modal updates in a stacked modal frame");
         }
-        auto_check(view2 != NULL, "second camera view created");
-        if (view2 != NULL) {
-            double wx = 0.0, wy = 0.0, sx = 0.0, sy = 0.0;
 
-            my_ui_update(scene->ui);
-            auto_check(fabs(view2->px - 600.0) < 0.51 &&
-                       fabs(view2->py - 450.0) < 0.51 &&
-                       fabs(view2->pw - 160.0) < 0.51 &&
-                       fabs(view2->ph - 120.0) < 0.51,
-                       "second camera view keeps its pixel rect");
-            my_camera_view_pixel_to_world(view2, 680.0, 510.0, &wx, &wy);
-            auto_check(fabs(wx - 2.5) < 0.01 && fabs(wy - 8.0) < 0.01,
-                       "second camera maps its own centre");
-            my_camera_view_world_to_pixel(view2, 2.5, 8.0, &sx, &sy);
-            auto_check(fabs(sx - 680.0) < 0.51 && fabs(sy - 510.0) < 0.51,
-                       "second camera maps back to its own centre");
-
-            if (my_renderer_begin(scene->renderer, 1) == MY_OK) {
-                if (my_camera_view_begin_render(scene->camera_view,
-                                                scene->renderer, 1) == MY_OK) {
-                    if (scene->show_grid) {
-                        demo_draw_grid(scene->camera_view, scene->renderer);
-                    }
-                    (void)my_camera_view_draw_scene(scene->camera_view,
-                                                   scene->renderer);
-                    my_camera_view_end_render(scene->camera_view,
-                                              scene->renderer);
-                }
-                if (my_camera_view_begin_render(view2, scene->renderer, 1) ==
-                    MY_OK) {
-                    if (scene->show_grid) {
-                        demo_draw_grid(view2, scene->renderer);
-                    }
-                    (void)my_camera_view_draw_scene(view2, scene->renderer);
-                    my_camera_view_end_render(view2, scene->renderer);
-                }
-                (void)my_renderer_draw_ui(scene->renderer,
-                                          (my_game_obj*)scene->ui);
-                my_renderer_end(scene->renderer);
-                (void)my_renderer_screenshot(scene->renderer,
-                                             "obj/camera-split.png");
-            }
-            my_camera_view_destroy(view2);
-        }
-        my_camera_destroy(camera2);
-        my_ui_update(scene->ui);
+        auto_check(my_game_pop_scene(game) == MY_OK, "top modal pop queued");
+        auto_check(my_game_apply_scene_changes(game) == MY_OK,
+                   "top modal pop applied");
+        auto_check(my_game_scene_count(game) == 2 &&
+                   !my_scene_paused(root) && !my_scene_paused(overlay),
+                   "root and additive resume after top modal pops");
     }
 
-    /* 7. 焦点对象被销毁：派发器必须忘掉它（不能悬垂） */
-    {
-        my_game_obj* temp = my_game_obj_new("temp", 0.5, 0.5);
+    auto_check(my_game_pop_scene(game) == MY_OK, "additive pop queued");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "additive pop applied");
+    auto_check(my_game_scene_count(game) == 1 &&
+               my_game_top_scene(game) == root,
+               "back to a single root scene");
 
-        if (temp != NULL) {
-            if (my_game_obj_add_child((my_game_obj*)self, temp) == MY_OK) {
-                my_dispatcher_set_focus(dispatcher, temp);
-                my_object_destroy(&temp->base);
-                auto_check(my_dispatcher_focus(dispatcher) == NULL,
-                           "destroyed focus target is cleared");
+    /* ---- 连续压栈/弹栈压力测试：验证引用与生命周期没有累积错误 ---- */
+    {
+        int cycle;
+        int cycle_ok = 1;
+
+        for (cycle = 0; cycle < 16; cycle++) {
+            my_scene* stress = probe_scene(window, "probe.stress",
+                                            &probe_overlay, cycle);
+            my_scene_mode mode = (cycle & 1) != 0
+                                     ? MY_SCENE_MODE_MODAL
+                                     : MY_SCENE_MODE_ADDITIVE;
+
+            if (stress == NULL ||
+                my_game_push_scene(game, stress, mode) != MY_OK ||
+                my_game_apply_scene_changes(game) != MY_OK ||
+                my_game_scene_count(game) != 2 ||
+                my_game_pop_scene(game) != MY_OK ||
+                my_game_apply_scene_changes(game) != MY_OK ||
+                my_game_scene_count(game) != 1 ||
+                my_game_scene(game) != root) {
+                cycle_ok = 0;
+                break;
             }
         }
+        auto_check(cycle_ok, "16 additive/modal push-pop cycles are stable");
+        auto_check(!my_scene_paused(root) && my_camera_view_scene(app->view) == root,
+                   "root and camera view remain consistent after stress cycles");
     }
 
-    /* 8. 渲染一帧并存图 */
-    demo_draw(scene);
-    auto_check(my_renderer_screenshot(scene->renderer, "obj/autotest.png") == MY_OK,
-               "autotest screenshot saved");
+    /* ---- 在 modal 上用 Main Menu 替换整个栈 ---- */
+    auto_check(click_ui_button(window, app->hud_pause) == 0,
+               "pause opened again for menu test");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "pause applied for menu test");
+    auto_check(my_game_scene_count(game) == 2 &&
+               app->pause_scene != NULL,
+               "modal stack ready for replacement");
+    auto_check(click_ui_button(window, app->pause_menu) == 0,
+               "Main Menu button click injected");
+    auto_check(my_game_scene_count(game) == 2,
+               "full-stack replace is deferred");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "full-stack replace applied");
+    auto_check(my_game_scene_count(game) == 1 &&
+               my_game_scene(game) == app->menu_scene,
+               "menu replaces the whole root + modal stack");
+    auto_check(app->play_scene == NULL && app->pause_scene == NULL,
+               "play and pause leave callbacks ran");
+    auto_check(my_scene_entered(app->menu_scene) &&
+               my_scene_get_mode(app->menu_scene) == MY_SCENE_MODE_NORMAL,
+               "new menu root entered with NORMAL mode");
+    auto_check(my_game_obj_visible(&app->menu_ui->base) == 1 &&
+               my_game_obj_visible(&app->pause_ui->base) == 0,
+               "menu UI restored");
 
-    /* 9. ESC 退出 */
-    ok &= push_key(self, SDL_KEYDOWN, SDLK_ESCAPE) == 0;
-    my_window_pump(self);
-    auto_check(my_window_should_close(self) == 1, "ESC requests close");
+    /* ---- 再次开始，验证场景可重复创建 ---- */
+    auto_check(click_ui_button(window, app->menu_start) == 0,
+               "start button works after returning to menu");
+    auto_check(my_game_apply_scene_changes(game) == MY_OK,
+               "second world scene applied");
+    root = app->play_scene;
+    auto_check(my_game_scene_count(game) == 1 && root != NULL,
+               "second world scene is the only root");
+    auto_check(app->player != NULL && app->score == 0,
+               "second world scene has fresh state");
+
+    /* ---- F3：真实 additive 调试场景 ---- */
+    ok &= push_key(window, SDL_KEYDOWN, SDLK_F3) == 0;
+    auto_check(my_game_step(game) == MY_OK, "F3 debug frame runs");
+    auto_check(app->debug_scene != NULL && app->overlay_on == 1 &&
+               my_game_scene_count(game) == 2,
+               "F3 pushes an additive debug scene");
+    auto_check(my_scene_get_mode(app->debug_scene) == MY_SCENE_MODE_ADDITIVE,
+               "debug scene uses ADDITIVE mode");
+    updates = my_scene_update_count(app->debug_scene);
+    auto_check(my_game_step(game) == MY_OK &&
+               my_scene_update_count(app->debug_scene) == updates + 1,
+               "debug scene updates while world keeps running");
+    auto_check(!my_scene_paused(root), "debug scene does not pause the world");
+    (void)my_game_draw(game);
+    auto_check(my_renderer_screenshot(app->renderer, "obj/scene-additive.png") ==
+                   MY_OK,
+               "additive debug screenshot saved");
+    ok &= push_key(window, SDL_KEYUP, SDLK_F3) == 0;
+    ok &= push_key(window, SDL_KEYDOWN, SDLK_F3) == 0;
+    auto_check(my_game_step(game) == MY_OK, "F3 debug toggle-off frame runs");
+    auto_check(app->debug_scene == NULL && app->overlay_on == 0 &&
+               my_game_scene_count(game) == 1,
+               "F3 pops the additive debug scene");
+    ok &= push_key(window, SDL_KEYUP, SDLK_F3) == 0;
+    my_window_pump(window);
+
+    /* ---- 根场景 replace 的整体栈语义 + 场景销毁延迟 ---- */
+    {
+        my_scene* final_root = probe_scene(window, "probe.final", &probe, 11);
+
+        auto_check(final_root != NULL &&
+                   my_game_replace_scene(game, final_root) == MY_OK,
+                   "root replace queued");
+        auto_check(my_game_scene(game) == root,
+                   "old root still active before apply");
+        auto_check(my_game_apply_scene_changes(game) == MY_OK,
+                   "root replace applied");
+        auto_check(my_game_scene_count(game) == 1 &&
+                   my_game_scene(game) == final_root,
+                   "final root replaced the stack");
+        auto_check(app->play_scene == NULL,
+                   "old world leave callback ran");
+        auto_check(my_scene_entered(final_root) && probe.enter == 1,
+                   "final root enter callback ran");
+    }
+
+    /* ---- 在游戏世界仍活跃时释放，覆盖 leave 回调 + UI 销毁顺序 ---- */
+    demo_start_game(app);
+    auto_check(my_game_apply_scene_changes(game) == MY_OK &&
+               app->play_scene != NULL &&
+               my_game_scene(game) == app->play_scene,
+               "world active again for shutdown cleanup");
+    demo_pause_game(app);
+    auto_check(my_game_apply_scene_changes(game) == MY_OK &&
+               app->pause_scene != NULL &&
+               my_game_scene_count(game) == 2,
+               "modal active for shutdown cleanup");
+
+    /* ---- 关闭 ---- */
+    my_game_quit(game);
     auto_check(my_game_mainloop(game) == MY_OK,
-               "my_game_mainloop returns after close");
-    auto_check(my_dispatcher_dropped(dispatcher) == 0, "no events dropped");
-    (void)ok;
+               "my_game_mainloop returns after quit");
+    auto_check(my_dispatcher_dropped(window_dispatcher) == 0,
+               "no window events dropped");
 
-    demo_free(scene);
-    my_game_free(game);
+    demo_free(app);
 
     printf("=== autotest: %s (%d failure%s) ===\n",
            auto_fail == 0 ? "PASS" : "FAIL",
@@ -2094,15 +2304,13 @@ static int run_autotest(void) {
 }
 
 /* ==========================================================================
- * 三、入口
+ * 四、入口
  * ========================================================================== */
 int main(int argc, char* argv[]) {
     int frames = DEFAULT_FRAMES;
     int selftest = 0;
     int autotest = 0;
-    int settings = 0;
     const char* shot = NULL;
-    const char* texture = NULL;
     int i;
 
     for (i = 1; i < argc; i++) {
@@ -2110,14 +2318,10 @@ int main(int argc, char* argv[]) {
             selftest = 1;
         } else if (strcmp(argv[i], "--autotest") == 0) {
             autotest = 1;
-        } else if (strcmp(argv[i], "--settings") == 0) {
-            settings = 1;
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
             shot = argv[++i];
-        } else if (strcmp(argv[i], "--texture") == 0 && i + 1 < argc) {
-            texture = argv[++i];
         }
     }
 
@@ -2127,5 +2331,5 @@ int main(int argc, char* argv[]) {
     if (autotest) {
         return run_autotest();
     }
-    return run_demo(frames, shot, texture, settings);
+    return run_demo(frames, shot);
 }

@@ -1,15 +1,21 @@
 # my_object 使用指南
 
-`my_object` 是 microYoukai 引擎的**根对象**：一个用 C 模拟面向对象的最小内核（名字、引用计数、父子树、行为表）。
-写法参照 Linux 内核的 `kobject` / `kref` / `file_operations` / `list_head` / `container_of`。
+> Version: alpha4.0
+> Status: alpha
 
-> 用户 API 总览与其余模块见 [api.md](api.md)；返回文档索引 [README.md](../README.md)。
+`my_object` 是 microYoukai 的根对象，提供名称、引用计数、父子树与行为表。
+其设计参照 Linux 内核的 `kobject`、`kref`、`file_operations`、`list_head`
+与 `container_of`。
 
-> 头文件：[`include/core/my_object.h`](../include/core/my_object.h)　实现：[`src/my_object.c`](../src/my_object.c)
->
-> 编译标准：`-std=gnu11`（`_Static_assert` 需要 C11）。
-> 第 2 节的完整示例与第 5.5 节的排序片段已实测编译并运行（零警告），文中输出是真实结果；
-> 其余片段是为突出要点从示例中裁剪的节选。
+相关资源：
+
+- 头文件：[`include/core/my_object.h`](../include/core/my_object.h)
+- 实现：[`src/my_object.c`](../src/my_object.c)
+- 用户 API 总览：[api.md](api.md)
+- 文档索引：[docs/README.md](README.md)
+
+编译标准为 `-std=gnu11`。文档中的完整示例与排序片段已编译并运行；其余
+片段为说明接口而从示例中裁剪。
 
 ---
 
@@ -35,7 +41,7 @@
 | 编号 | 约束 | 一句话理由 |
 |---|---|---|
 | R1 | 基类必须是派生结构体的**首成员**（偏移 0，`_Static_assert` 编译期保证） | 向上转型可以直接强转；向下转型用 `MY_CONTAINER_OF` |
-| R2 | 根对象带 `MY_OBJECT_MAGIC`，公开 API 入口先校验 | 强转错类型时尽早暴露，而不是在别处段错误 |
+| R2 | 根对象带 `MY_OBJECT_MAGIC`，公开 API 入口先校验 | 类型转换错误时尽早暴露，避免在其他位置产生段错误 |
 | R3 | 行为集中在 `const my_object_ops`，成员可为 `NULL` | `NULL` = 没有该行为，不要写空壳函数 |
 | R4 | 两阶段构造：`my_object_init` 只填字段 | 构造期不做 I/O，失败可干净回滚 |
 | R5 | `name` 由对象独占（拷贝） | 避免调用方缓冲区悬垂 |
@@ -327,7 +333,7 @@ struct my_object_ops {
 | `void my_object_get(my_object* self)` | 引用 +1 |
 | `void my_object_put(my_object* self)` | 引用 -1；归零时调 `ops->release`（没有则 `my_object_free`） |
 
-> 引用归零时若对象仍有 children 或 parent，`put` 会往 `stderr` 打告警并强制清理——**这是兜底，不是正常路径**，正常路径用 `destroy` / `del_child`。
+> 引用归零时若对象仍有 children 或 parent，`put` 会向 `stderr` 输出告警并强制清理。该行为属于安全清理，不是正常路径；正常路径应使用 `destroy` 或 `del_child`。
 
 ### 4.3 场景树
 
@@ -418,7 +424,7 @@ out:
 
 ```c
 my_object_get(&hero->base);        /* 我也持有一份 */
-my_object_del_child(&hero->base);  /* 父节点放掉它那份，hero 仍活着 */
+my_object_del_child(&hero->base);  /* 父节点释放其引用，hero 仍然有效 */
 /* ... 继续用 hero ... */
 my_object_put(&hero->base);        /* 用完放掉，归零时才 release */
 ```
@@ -525,7 +531,7 @@ physics_body* pb = (physics_body*)my_object_private(&hero->base);
 三条硬规则：
 
 1. **父不 get 子、子不 get 父** —— 否则成环，谁都不会归零。
-2. **`add_child` 成功 = 所有权已转移**，别再手动 `put`。
+2. **`add_child` 成功表示所有权已转移**，不得再手动 `put`。
 3. **最后一个 `put` 才 `release`**，而 `release` 必须释放**整块**派生结构体（用 `my_object_free`）。
 
 ---
@@ -598,7 +604,7 @@ make demo                 # 或者只编 Debug demo
 ## 10. 当前边界（尚未实现）
 
 - **渲染器缺失**：纹理上传、z 排序、anchor 的实际作用、正交投影缓存都还没有；演示用的是固定管线的 `glOrtho` + 立即模式。
-- **单线程**：引用计数不是原子的，不要在别的线程里 `get`/`put`。
+- **单线程**：引用计数不是原子操作，不得在其他线程调用 `get` 或 `put`。
 - **没有对象注册表**：不能按名字全局查找对象，`name` 目前只用于日志。
 - **`flags` 与 `ref.count` 是内部字段**：外部不要直接读写。
 - **几何层（`my_game_obj`）的坐标系**：局部/世界都是米；窗口像素变化只改 `ppm`，不改对象尺寸。

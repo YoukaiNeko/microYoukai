@@ -1,5 +1,11 @@
 /* ===========================================================================
- * src/my_camera_view.c —— 相机显示区域：UI 矩形 + 世界坐标映射 + 事件转发
+ * src/my_camera_view.c - 相机显示区域：UI 矩形、坐标映射与事件转发
+ *
+ * 职责：
+ *   - 同步像素矩形与窗口尺寸；
+ *   - 在屏幕像素坐标与世界坐标之间转换；
+ *   - 将指针事件转换为世界事件并交给场景；
+ *   - 设置相机 pass 的 viewport 与 scissor。
  * =========================================================================== */
 #include "game/my_camera_view.h"
 
@@ -71,8 +77,8 @@ static void camera_view_sync(my_ui_widget* self) {
     }
 
     if (view->fullscreen) {
-        /* 全屏显示区域忽略 x/y/w/h，始终覆盖整个窗口。
-         * 不把 rect 本身改成 0：关掉 fullscreen 时还要恢复原布局。 */
+        /* 全屏显示区域忽略 x/y/w/h，始终覆盖整个窗口。不修改 rect 本身，
+         * 以便关闭 fullscreen 时恢复原布局。 */
         double save_x = view->base.rect.x;
         double save_y = view->base.rect.y;
         double save_ax = view->base.rect.ax;
@@ -99,7 +105,7 @@ static void camera_view_sync(my_ui_widget* self) {
         return;
     }
 
-    /* my_ui_widget_apply 统一把锚点设成 (0,1)：base.y 是矩形上边缘。 */
+    /* my_ui_widget_apply 将锚点统一设为 (0,1)，因此 base.y 表示矩形上边缘。 */
     view->px = view->base.base.x * ppm;
     view->py = (double)window->pixel_height - view->base.base.y * ppm;
     view->pw = view->base.base.width * ppm;
@@ -112,8 +118,8 @@ void my_camera_view_refresh(my_camera_view* self) {
     }
 }
 
-/* 全屏 view 在 resize 后可能还没来得及 my_ui_update；
- * 坐标换算和事件转发前补一次，避免用旧矩形。 */
+/* 全屏 view 在 resize 后可能尚未执行 my_ui_update。坐标换算与事件转发前
+ * 执行一次布局同步，避免使用过期矩形。 */
 static void camera_view_ensure_layout(my_camera_view* self) {
     my_window* window;
 
@@ -131,20 +137,28 @@ static void camera_view_ensure_layout(my_camera_view* self) {
     }
 }
 
-/* 窗口失焦或指针离开窗口时，scene 里可能还留着 hover/pressed；
- * 不清掉的话，下次回来会继续拖一个已经不该拖的对象。 */
+/* 窗口失焦或指针离开窗口时，场景可能仍保留 hover 或 pressed 状态。
+ * 必须清理，否则恢复焦点后可能继续拖动已失效的目标。 */
 static int camera_view_window_event(my_object* self, my_event* ev,
                                     void* userdata) {
     my_camera_view* view = (my_camera_view*)userdata;
 
     (void)self;
-    if (!my_camera_view_valid(view) || !my_scene_valid(view->scene)) {
+    if (!my_camera_view_valid(view)) {
         return MY_EV_CONTINUE;
     }
     if (ev->type == MY_EV_FOCUS_OUT || ev->type == MY_EV_WINDOW_LEAVE) {
-        my_dispatcher_clear_pointer(my_scene_dispatcher(view->scene));
-        if (ev->type == MY_EV_FOCUS_OUT) {
-            my_dispatcher_set_focus(my_scene_dispatcher(view->scene), NULL);
+        if (view->event_fn != NULL) {
+            my_event copy = *ev;
+
+            copy.flags = 0;
+            copy.target = NULL;
+            (void)view->event_fn(view, &copy, view->event_userdata);
+        } else if (my_scene_valid(view->scene)) {
+            my_dispatcher_clear_pointer(my_scene_dispatcher(view->scene));
+            if (ev->type == MY_EV_FOCUS_OUT) {
+                my_dispatcher_set_focus(my_scene_dispatcher(view->scene), NULL);
+            }
         }
     }
     return MY_EV_CONTINUE;
@@ -187,7 +201,7 @@ my_camera_view* my_camera_view_new(my_ui* ui, my_camera* camera,
     self->base.rect.ax = 0.0;
     self->base.rect.ay = 0.0;
 
-    /* 相机区域是透明命中面：不画东西，但必须接住指针 */
+    /* 相机区域为透明命中面：不绘制自身，但必须接收指针事件。 */
     my_game_obj_set_color(&self->base.base, 0.0, 0.0, 0.0, 0.0);
     my_game_obj_set_pickable(&self->base.base, 1);
     my_game_obj_set_z(&self->base.base, MY_CAMERA_VIEW_Z);
@@ -239,13 +253,28 @@ void my_camera_view_set_camera(my_camera_view* self, my_camera* camera) {
 }
 
 void my_camera_view_set_scene(my_camera_view* self, my_scene* scene) {
-    if (!my_camera_view_valid(self) || !my_scene_valid(scene) ||
-        self->scene == scene) {
+    if (!my_camera_view_valid(self) || self->scene == scene) {
+        return;
+    }
+    if (scene != NULL && !my_scene_valid(scene)) {
         return;
     }
     my_scene_get(scene);
     my_scene_put(self->scene);
     self->scene = scene;
+}
+
+void my_camera_view_set_event_fn(my_camera_view* self,
+                                 my_camera_view_event_fn fn, void* userdata) {
+    if (!my_camera_view_valid(self)) {
+        return;
+    }
+    self->event_fn = fn;
+    self->event_userdata = fn != NULL ? userdata : NULL;
+}
+
+my_camera_view_event_fn my_camera_view_get_event_fn(const my_camera_view* self) {
+    return my_camera_view_valid(self) ? self->event_fn : NULL;
 }
 
 void my_camera_view_set_rect(my_camera_view* self, double x, double y,
@@ -277,7 +306,7 @@ void my_camera_view_set_fullscreen(my_camera_view* self, int on) {
     if (self->fullscreen && on == 0 && self->base.ui != NULL &&
         my_window_valid(self->base.ui->window) &&
         (self->base.rect.w <= 0.0 || self->base.rect.h <= 0.0)) {
-        /* 从 fullscreen 关掉时没有显式矩形，就保留当前窗口大小 */
+        /* 关闭 fullscreen 且不存在显式矩形时，使用当前窗口尺寸。 */
         self->base.rect.x = 0.0;
         self->base.rect.y = 0.0;
         self->base.rect.w = (double)self->base.ui->window->pixel_width;
@@ -498,8 +527,8 @@ void my_camera_view_draw_axes(my_camera_view* self, my_renderer* renderer) {
 /* --------------------------------------------------------------------------
  * 事件：屏幕坐标已经由窗口换算成像素，这里转成世界坐标再进 scene
  * -------------------------------------------------------------------------- */
-static void forward_to_scene(my_camera_view* view, my_event* ev, int type,
-                             int map_pointer) {
+static int forward_to_scene(my_camera_view* view, my_event* ev, int type,
+                            int map_pointer) {
     my_event copy = *ev;
 
     copy.type = type;
@@ -509,36 +538,73 @@ static void forward_to_scene(my_camera_view* view, my_event* ev, int type,
         my_camera_view_pixel_to_world(view, ev->px, ev->py,
                                       &copy.wx, &copy.wy);
     }
-    (void)my_scene_dispatch(view->scene, &copy);
+    return my_scene_dispatch(view->scene, &copy);
+}
+
+/* 自定义出口：坐标换算规则和默认转发完全一致。 */
+static int forward_to_handler(my_camera_view* view, my_event* ev, int type,
+                              int map_pointer) {
+    my_event copy = *ev;
+
+    copy.type = type;
+    copy.flags = 0;
+    copy.target = NULL;
+    if (map_pointer) {
+        my_camera_view_pixel_to_world(view, ev->px, ev->py,
+                                      &copy.wx, &copy.wy);
+    }
+    return view->event_fn(view, &copy, view->event_userdata);
 }
 
 static int camera_view_event(my_object* self, my_event* ev) {
     my_camera_view* view = MY_CONTAINER_OF(self, my_camera_view, base.base.base);
+    int has_handler;
 
-    if (!my_camera_view_valid(view) || !my_scene_valid(view->scene) ||
-        !my_camera_valid(view->camera)) {
+    if (!my_camera_view_valid(view) || !my_camera_valid(view->camera)) {
         return MY_EV_CONTINUE;
     }
+    has_handler = view->event_fn != NULL;
 
     if (ev->type == MY_EV_MOUSE_ENTER) {
         /* 进入显示区域时先把指针位置换算成世界坐标，更新世界 hover */
-        forward_to_scene(view, ev, MY_EV_MOUSE_MOVE, 1);
+        if (has_handler) {
+            (void)forward_to_handler(view, ev, MY_EV_MOUSE_MOVE, 1);
+        } else if (my_scene_valid(view->scene)) {
+            (void)forward_to_scene(view, ev, MY_EV_MOUSE_MOVE, 1);
+        }
         return MY_EV_CONSUMED;
     }
     if (ev->type == MY_EV_MOUSE_LEAVE) {
-        my_dispatcher_clear_hover(my_scene_dispatcher(view->scene));
+        if (has_handler) {
+            (void)forward_to_handler(view, ev, MY_EV_MOUSE_LEAVE, 0);
+        } else if (my_scene_valid(view->scene)) {
+            my_dispatcher_clear_hover(my_scene_dispatcher(view->scene));
+        }
         return MY_EV_CONSUMED;
     }
     if (is_pointer_event(ev->type)) {
-        forward_to_scene(view, ev, ev->type, 1);
+        if (has_handler) {
+            (void)forward_to_handler(view, ev, ev->type, 1);
+        } else if (my_scene_valid(view->scene)) {
+            (void)forward_to_scene(view, ev, ev->type, 1);
+        }
         return MY_EV_CONSUMED;
     }
     if (is_forwarded_key_event(ev->type)) {
-        forward_to_scene(view, ev, ev->type, 0);
+        if (has_handler) {
+            return forward_to_handler(view, ev, ev->type, 0);
+        }
+        if (my_scene_valid(view->scene)) {
+            (void)forward_to_scene(view, ev, ev->type, 0);
+        }
         return MY_EV_CONTINUE;          /* 让 ESC 等全局键继续冒泡到窗口 */
     }
     if (ev->type == MY_EV_FOCUS_OUT) {
-        my_dispatcher_set_focus(my_scene_dispatcher(view->scene), NULL);
+        if (has_handler) {
+            (void)forward_to_handler(view, ev, ev->type, 0);
+        } else if (my_scene_valid(view->scene)) {
+            my_dispatcher_set_focus(my_scene_dispatcher(view->scene), NULL);
+        }
     }
     return MY_EV_CONTINUE;
 }

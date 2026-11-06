@@ -1,5 +1,5 @@
 /* ===========================================================================
- * include/my_game_obj.h —— my_game_obj：场景树里的几何节点
+ * include/my_game_obj.h - my_game_obj：场景树中的几何节点
  *
  * 坐标约定（全引擎统一）：
  *   - 局部坐标：相对父节点，单位**米**，double
@@ -28,7 +28,7 @@ typedef struct my_texture     my_texture;
 typedef struct my_render_props my_render_props;
 
 /* --------------------------------------------------------------------------
- * 2D 仿射矩阵（对应内核里那种"把数学当数据"，不引 C++）
+ * 2D 仿射矩阵：以数据形式表示变换，不引入 C++ 抽象
  * -------------------------------------------------------------------------- */
 struct my_mat2x3 {
     double a, b;    /* x 轴的像 */
@@ -39,7 +39,7 @@ struct my_mat2x3 {
 /* --------------------------------------------------------------------------
  * 渲染属性：渲染器需要的全部"外观"数据，值嵌入 my_game_obj
  *   - texture：强引用（渲染器用 my_texture_id 取 GL 句柄）；NULL = 无纹理
- *   - r/g/b/a：染色 + 透明度，默认 1；无纹理时就是纯色矩形
+ *   - r/g/b/a：染色与透明度，默认 1；无纹理时表示纯色矩形
  *   - u0..v1：UV 矩形，默认整张图；用于图集/精灵表
  *   - flags：MY_RF_FLIP_X / MY_RF_FLIP_Y，只翻转 UV，不改变顶点
  * -------------------------------------------------------------------------- */
@@ -80,8 +80,8 @@ struct my_game_obj {
     uint32_t magic;
 };
 
-/* R1 的编译期保证：基类必须在偏移 0。
- * 一旦有人把 base 挪到别处，这里立刻编译失败，而不是运行时算错地址。 */
+/* R1 的编译期保证：基类必须位于偏移 0。若 base 被移动到其他偏移，
+ * 此处会产生编译错误，而不是在运行期得到错误地址。 */
 _Static_assert(offsetof(my_game_obj, base) == 0,
                "my_game_obj: base must be the first member");
 
@@ -119,6 +119,7 @@ void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, doub
 void my_game_obj_set_flip(my_game_obj* self, int flip_x, int flip_y);
 void my_game_obj_set_alpha(my_game_obj* self, double alpha);
 void my_game_obj_set_visible(my_game_obj* self, int visible);
+int  my_game_obj_visible(const my_game_obj* self);
 void my_game_obj_set_pickable(my_game_obj* self, int pickable);
 int  my_game_obj_pickable(const my_game_obj* self);
 

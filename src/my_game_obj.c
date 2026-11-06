@@ -448,6 +448,10 @@ void my_game_obj_set_visible(my_game_obj* self, int visible) {
     my_event_pick_invalidate();
 }
 
+int my_game_obj_visible(const my_game_obj* self) {
+    return my_game_obj_valid(self) ? self->visible : 0;
+}
+
 void my_game_obj_set_pickable(my_game_obj* self, int pickable) {
     if (!my_game_obj_valid(self)) return;
     if (self->pickable == (pickable != 0)) return;

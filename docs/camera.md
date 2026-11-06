@@ -1,17 +1,22 @@
 # 相机、场景与多机位
 
-> 相关头文件：
-> [`core/my_scene.h`](../include/core/my_scene.h)、
-> [`core/my_camera.h`](../include/core/my_camera.h)、
-> [`game/my_camera_view.h`](../include/game/my_camera_view.h)
->
-> 相关实现：`src/my_scene.c`、`src/my_camera.c`、`src/my_camera_view.c`
+> Version: alpha4.0
+> Status: alpha
+
+相关头文件：
+
+- [`core/my_scene.h`](../include/core/my_scene.h)
+- [`core/my_camera.h`](../include/core/my_camera.h)
+- [`game/my_camera_view.h`](../include/game/my_camera_view.h)
+
+相关实现：`src/my_scene.c`、`src/my_camera.c`、`src/my_camera_view.c`。
 
 ---
 
-## 1. 为什么不是“把相机挂在窗口下面”
+## 1. 世界与屏幕分层
 
-如果把世界对象直接挂在 `my_window` 下，再让相机改每个对象的矩阵，会遇到两个问题：
+将世界对象直接挂在 `my_window` 下，并由相机修改每个对象的矩阵，会产生
+以下问题：
 
 1. 窗口树里同时有世界对象和 UI，UI 很容易被相机一起移动；
 2. 多机位只能靠全局状态切换，一个相机没法同时显示在两个矩形里。
@@ -94,7 +99,7 @@ my_camera_destroy(cam);
 /* 其余 UI 由 my_window_destroy 统一销毁 */
 ```
 
-> `my_camera_view` 强引用 camera 和 scene，所以 view 活着时两者不会被提前释放。
+> `my_camera_view` 强引用 camera 和 scene，因此 view 存在期间两者不会被提前释放。
 > 但为了行为清晰，推荐先销毁 view，再销毁 scene/camera。
 
 ---
@@ -120,6 +125,26 @@ int my_scene_dispatch(my_scene* self, my_event* ev);
 - 场景的销毁会递归销毁子对象；view 的强引用能保证“先 destroy scene、view 还在”时不会悬垂。
 
 `my_scene_dispatch` 收到的事件必须是**世界坐标**（`wx/wy` 已是米）。屏幕坐标到世界坐标的换算由 `my_camera_view` 完成。
+
+### 场景生命周期
+
+`my_scene` 还能挂一组场景栈回调：
+
+```c
+typedef struct my_scene_ops {
+    void (*enter)(my_scene* self);
+    void (*leave)(my_scene* self);
+    void (*pause)(my_scene* self);
+    void (*resume)(my_scene* self);
+    void (*update)(my_scene* self, double dt);
+} my_scene_ops;
+
+void my_scene_set_ops(my_scene*, const my_scene_ops*, void* userdata);
+```
+
+`my_game` 用这些回调管理根场景、modal 和 additive 叠加层。底层用户也可以
+直接调 `my_scene_enter/leave/pause/resume/update`，它们都是幂等的。
+完整栈规则见 [scene.md](scene.md)。
 
 ---
 
@@ -196,7 +221,7 @@ void my_camera_clear_bounds(my_camera* self);
 void my_camera_update(my_camera* self, double dt);
 ```
 
-- `target` 是**强引用**：相机活着时目标不会被释放；
+- `target` 是**强引用**：相机存在期间，目标不会被释放；
 - `speed == 0` 表示立即吸附；`speed > 0` 用指数平滑
   `1 - exp(-speed * dt)`，与帧率无关；
 - `deadzone_w/h` 是中心死区（米）：目标在死区内时相机不动；
@@ -235,6 +260,11 @@ my_camera* my_camera_view_camera(my_camera_view* self);
 my_scene*  my_camera_view_scene(my_camera_view* self);
 void my_camera_view_set_camera(my_camera_view* self, my_camera* camera);
 void my_camera_view_set_scene(my_camera_view* self, my_scene* scene);
+/* scene 为 NULL 时清除场景引用；view 随后不渲染世界，也不转发世界事件。 */
+
+/* 可选：替换世界事件出口。NULL 恢复“直接转发给 scene”。 */
+void my_camera_view_set_event_fn(my_camera_view* self,
+                                 my_camera_view_event_fn fn, void* userdata);
 ```
 
 `my_camera_view` 是 `my_ui_widget` 派生类型，所以：
@@ -381,6 +411,8 @@ SDL 鼠标事件
 - 鼠标在 HUD 按钮上，世界不会收到 hover/click；
 - 鼠标在世界里，世界对象收到来自 scene 的 `ENTER/LEAVE/DOWN/UP/WHEEL`；
 - 世界对象的 `focus` 是 per-scene 的，键盘事件在相机 view 获得窗口焦点后转发给 scene；
+- 使用 `my_game` 时，view 的出口被换成场景栈路由器：事件从栈顶向下，
+  additive 可以消费，modal 处停止；底层单场景时仍默认直接转发给 `scene`；
 - 窗口失焦 / 指针离开窗口时，窗口 listener 会清掉 scene 的 hover/pressed，
   不会出现“拖拽卡死”。
 
@@ -390,7 +422,7 @@ SDL 鼠标事件
 my_scene_dispatch(world, &ev);  /* ev.wx/wy 必须是世界坐标 */
 ```
 
-不要直接把窗口的 `ev.wx/wy` 传给 scene——那是屏幕空间米数，不是世界坐标。
+不得将窗口事件的 `ev.wx/wy` 直接传给 scene：该坐标属于屏幕空间，不是世界坐标。
 用 `my_camera_view_pixel_to_world` 转换。
 
 ---
@@ -410,7 +442,7 @@ my_scene_dispatch(world, &ev);  /* ev.wx/wy 必须是世界坐标 */
 
 ---
 
-## 8. 常见坑
+## 8. 常见问题
 
 ### 8.1 世界对象不显示
 

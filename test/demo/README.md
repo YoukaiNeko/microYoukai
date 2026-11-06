@@ -1,5 +1,8 @@
 # microYoukai demo
 
+> Version: alpha4.0
+> Status: alpha
+
 This subproject is a normal consumer of the engine. It does **not** compile the
 engine sources; it includes `../../include` and links:
 
@@ -42,30 +45,44 @@ make demo
 
 ## What it demonstrates
 
-- `my_game` as the high-level runtime: default window/renderer/scene/camera/UI,
-  input, main loop, automatic camera follow update and automatic cleanup;
-- `my_scene` as a separate virtual world;
-- `my_camera` + `my_camera_view` with a full-screen camera, follow, zoom,
-  rotation, dead zone and center bounds;
-- a second `my_camera_view` (picture-in-picture) sharing the same scene;
-- `my_ui` HUD and modal settings menu;
-- world controls (`my_button`, `my_slider`), input mapping and event capture;
-- `my_camera_view_draw_grid` / `draw_axes` and `my_renderer_screenshot`;
+The demo is intentionally a **scene-stack** example, not a collection of every
+control in the engine:
+
+- `my_game` as the high-level runtime: window, renderer, root scene, camera,
+  input, main loop and cleanup;
+- `my_scene_ops`: `enter / leave / pause / resume / update`;
+- root scene replacement for the start menu -> world transition;
+- `MODAL` pause scene: lower world update and input stop, lower world still
+  renders;
+- `ADDITIVE` debug scene (F3): update/render/input run alongside the world;
+- deferred scene switching at the end of a frame (safe from callbacks);
+- stack queries (`my_game_scene_count`, `my_game_scene_at`, top/root);
+- scene input order: top-down, additive can consume, modal is a barrier;
+- one shared `my_camera` + full-screen `my_camera_view`;
+- screen-space UI roots for menu, HUD and pause, shown/hidden by scene
+  lifecycle;
 - `--autotest` / `--selftest`.
+
+The former world-space button, slider and settings-menu showcase has been
+removed from the demo. Those controls remain available in the engine API.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| `W A S D` / arrows / left stick | move the player |
-| mouse click on the three colour blocks | retint the player |
-| drag the bottom slider | scale the player |
+| `Enter` / `Start Game` | replace the menu root with the world scene |
+| `W A S D` / arrows / left stick | move the player and collect coins |
+| `ESC` / gamepad `Start` | open pause modal; press again to resume |
+| `F3` | toggle additive debug scene |
+| `R` / gamepad `Y` | reset player, coins, score and camera |
 | `C` | toggle camera follow |
-| `Z` | reset the camera |
+| `Z` | reset camera to world centre, 1x, 0 degrees |
 | `+` / `-` / mouse wheel | camera zoom (visible height) |
 | `Q` / `E` | camera roll |
-| `R` / gamepad `Y` | reset the demo |
-| `ESC` | close settings, otherwise quit |
+| Pause menu | Resume / Main Menu / Quit |
+
+`Main Menu` performs a full-stack replace while a modal is open, which is used
+by the autotest to verify stack teardown order.
 
 ## Tests
 
@@ -74,6 +91,15 @@ win32sdk\MinGW\bin\mingw32-make.exe autotest
 win32sdk\MinGW\bin\mingw32-make.exe selftest
 ```
 
-`--autotest` writes `obj/autotest.png`, `obj/camera-split.png`,
-`obj/camera-rotated.png`, and (when the fullscreen test runs)
-`obj/fullscreen.png`.
+`--autotest` writes:
+
+- `obj/scene-menu.png`
+- `obj/scene-world.png`
+- `obj/scene-modal.png`
+- `obj/scene-additive.png`
+
+It covers version consistency, scene lifecycle idempotence, invalid push/pop,
+deferred replacement, pause/resume callbacks, modal update freeze and input
+barrier, additive concurrent updates, top-down input order, event consumption,
+ESC/F3 input, UI-driven scene transitions, camera follow, full-stack
+replacement, 16-cycle stack stress, and shutdown cleanup.
