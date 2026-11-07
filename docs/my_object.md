@@ -1,6 +1,6 @@
 # my_object 使用指南
 
-> Version: alpha4.0
+> Version: alpha4.1
 > Status: alpha
 
 `my_object` 是 microYoukai 的根对象，提供名称、引用计数、父子树与行为表。
@@ -312,8 +312,10 @@ struct my_object_ops {
 |---|---|---|
 | `MY_OK` | 0 | 成功 |
 | `MY_ENOENT` | -2 | 对象不存在（预留给将来的按名查找 API，当前实现未返回） |
+| `MY_EIO` | -5 | 输入输出或设备操作失败 |
 | `MY_ENOMEM` | -12 | 内存不足 |
 | `MY_EBUSY` | -16 | 状态冲突（已挂载 / 重复操作） |
+| `MY_ENODEV` | -19 | 设备不可用 |
 | `MY_EINVAL` | -22 | 参数非法 |
 
 ### 4.1 构造与销毁
@@ -606,5 +608,5 @@ make demo                 # 或者只编 Debug demo
 - **渲染器缺失**：纹理上传、z 排序、anchor 的实际作用、正交投影缓存都还没有；演示用的是固定管线的 `glOrtho` + 立即模式。
 - **单线程**：引用计数不是原子操作，不得在其他线程调用 `get` 或 `put`。
 - **没有对象注册表**：不能按名字全局查找对象，`name` 目前只用于日志。
-- **`flags` 与 `ref.count` 是内部字段**：外部不要直接读写。
+- **`flags`、`pick_version` 与 `ref.count` 是内部字段**：外部不要直接读写。
 - **几何层（`my_game_obj`）的坐标系**：局部/世界都是米；窗口像素变化只改 `ppm`，不改对象尺寸。

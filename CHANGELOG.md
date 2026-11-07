@@ -3,6 +3,59 @@
 本文件记录面向用户的版本变更。格式参考 Keep a Changelog，版本号遵循
 [docs/versioning.md](docs/versioning.md)。
 
+## [alpha4.1] - 2026-11-07
+
+### Added
+
+- 音频子系统 `my_audio`：SDL2_mixer 后端、OGG/MP3 解码器初始化、设备打开与
+  关闭、静音降级。
+- 音频资源类型 `my_sound` 与 `my_music`，引用计数与播放期临时引用。
+- 音效通道：播放、循环、停止、暂停、恢复、通道音量、淡入、淡出、全体控制。
+- 音乐流：播放、循环、停止、暂停、恢复、音量、淡入、淡出。
+- 音量总线：`MASTER`、`MUSIC`、`SFX`、`UI`，支持运行期调整。
+- `my_audio_load_sound_rw` / `my_audio_load_music_rw`，支持从 `SDL_RWops`
+  加载，为后续资源包与内存资源预留入口。
+- `my_game_audio` 与 `my_game` 生命周期集成；`my_game_step` 自动调用
+  `my_audio_update`。
+- Demo 使用内存合成的 WAV 生成按钮音效；`--autotest` 覆盖音频资源、通道、
+  音乐、错误文本与静音降级。
+
+### Changed
+
+- 版本号更新为 `alpha4.1`（`0x00040100`）。
+- `my_game` 默认对象新增 `my_audio`；销毁顺序为场景栈、UI、音频、camera、
+  input、renderer、window。
+- `my_object.h` 新增 `MY_EIO` 与 `MY_ENODEV` 错误码。
+- README、API 手册、场景指南、测试规范、版本规范新增音频章节与索引。
+- 新增性能评估文档，记录对象数量、绘制调用、拾取缓存和内存数据。
+
+### Fixed
+
+- 修复 UI 布局在像素/米换算末位差异下每帧重复调用 `set_size` /
+  `set_position`，导致拾取缓存失效和子树重复标脏的问题。
+- 修复 `my_ui_label`、`my_ui_button`、`my_ui_slider` 每帧无条件
+  `set_anchor` 的同类问题。
+- `my_text_set_ppm` 在 ppm 未变化时不再重复计算文本尺寸。
+
+### Performance
+
+- 渲染器改为按连续纹理段合批：顶点在 CPU 侧变换到世界空间，逐顶点上传
+  颜色；同纹理对象从每对象一次 draw call 降为每批一次。
+- 相机 pass 增加世界包围圆裁剪；屏幕外对象不进入排序和批次。
+- 拾取缓存改为根子树局部版本；位置/旋转/缩放/锚点变化不再使缓存失效，
+  只有 z、可见性、可拾取性和树结构变化才重建。
+- UI 布局重复 setter 修复后，静态 UI 不再每帧让拾取缓存失效。
+- 性能评估显示 50,000 静态对象 step 从约 34.8 ms 降至约 24.6 ms，
+  “移动 + 每帧拾取”从约 54.8 ms 降至约 34.7 ms。
+
+### Tests
+
+- `--autotest` 新增音频设备格式、OGG 解码器、内存 WAV、音效通道、音量、
+  暂停/恢复/停止、音乐流与错误路径检查。
+- `--autotest` 新增同纹理合批、相机屏幕外裁剪、移动不重建拾取缓存和 z 变化
+  重建检查。
+- 自动测试在未指定驱动时使用 SDL dummy 音频驱动，保证无声卡环境可运行。
+
 ## [alpha4.0] - 2026-11-06
 
 ### Added
@@ -54,6 +107,9 @@
 
 ### Planned
 
+- 音频组/场景组：离开场景时只停止该组的声音。
+- 任意采样点循环与双音乐交叉淡化。
+- 2D 定位、距离衰减与 listener。
 - 离屏 FBO 与场景纹理合成。
 - 可替换场景渲染 pass。
 - 场景转场辅助 API。

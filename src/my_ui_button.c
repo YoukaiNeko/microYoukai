@@ -5,7 +5,10 @@
 
 #include "core/my_window.h"
 
+#include <math.h>
 #include <stdlib.h>
+
+#define MY_UI_BUTTON_EPSILON 1e-9
 
 static double clamp01(double v) {
     if (v < 0.0) return 0.0;
@@ -72,8 +75,12 @@ static void button_sync(my_ui_widget* self) {
 
     local_x = (button->base.base.width - text_w) * 0.5;
     local_y = -(button->base.base.height - text_h) * 0.5;
-    my_game_obj_set_anchor(&button->label->base, 0.0, 1.0);
-    if (button->label->base.x != local_x || button->label->base.y != local_y) {
+    if (fabs(button->label->base.anchor_x) > MY_UI_BUTTON_EPSILON ||
+        fabs(button->label->base.anchor_y - 1.0) > MY_UI_BUTTON_EPSILON) {
+        my_game_obj_set_anchor(&button->label->base, 0.0, 1.0);
+    }
+    if (fabs(button->label->base.x - local_x) > MY_UI_BUTTON_EPSILON ||
+        fabs(button->label->base.y - local_y) > MY_UI_BUTTON_EPSILON) {
         my_game_obj_set_position(&button->label->base, local_x, local_y);
     }
 }

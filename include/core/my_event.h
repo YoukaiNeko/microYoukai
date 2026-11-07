@@ -170,7 +170,8 @@ struct my_dispatcher {
     my_pick_item* picks;        /* 拾取缓存：按 world_z 排好序的对象列表 */
     int pick_count;
     int pick_capacity;
-    unsigned int pick_generation; /* 缓存对应的场景版本 */
+    unsigned int pick_generation; /* 全局强制失效代号 */
+    unsigned int pick_root_version; /* 根子树版本，局部失效 */
     unsigned int pick_rebuilds;   /* 重建次数，调试用 */
     int pick_ready;
     int pick_failed;
@@ -211,8 +212,11 @@ unsigned int my_dispatcher_pick_rebuilds(const my_dispatcher* self);
 /* 内部：对象销毁时清理 focus/hover/pressed（由 my_object_free 调用） */
 void my_event_target_gone(my_object* obj);
 
-/* 内部：场景/变换/可见性变化时让拾取缓存失效。
- * 由 my_object_* 和 my_game_obj_* 的修改入口调用，业务不要手动调。 */
+/* 内部：z 排序、可见性、可拾取性或树结构变化时让拾取缓存失效。
+ * 纯位置/旋转/缩放/锚点变化不需要失效：命中测试读取实时 world transform。
+ * my_event_pick_invalidate 强制所有派发器失效；
+ * my_event_pick_invalidate_obj 只递增该对象所在根子树的版本。 */
 void my_event_pick_invalidate(void);
+void my_event_pick_invalidate_obj(my_object* obj);
 
 #endif /* MICRO_YOUKAI_MY_EVENT_H */

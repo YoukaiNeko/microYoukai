@@ -5,7 +5,10 @@
 
 #include "core/my_window.h"
 
+#include <math.h>
 #include <stdlib.h>
+
+#define MY_UI_SLIDER_EPSILON 1e-9
 
 static double clamp01(double v) {
     if (v < 0.0) return 0.0;
@@ -37,8 +40,12 @@ static void slider_place_knob(my_ui_slider* self) {
     span = self->base.base.width - self->knob->width;
     x = self->base.base.width * 0.5 + (self->value - 0.5) * span;
     y = -self->base.base.height * 0.5;
-    my_game_obj_set_anchor(self->knob, 0.5, 0.5);
-    if (self->knob->x != x || self->knob->y != y) {
+    if (fabs(self->knob->anchor_x - 0.5) > MY_UI_SLIDER_EPSILON ||
+        fabs(self->knob->anchor_y - 0.5) > MY_UI_SLIDER_EPSILON) {
+        my_game_obj_set_anchor(self->knob, 0.5, 0.5);
+    }
+    if (fabs(self->knob->x - x) > MY_UI_SLIDER_EPSILON ||
+        fabs(self->knob->y - y) > MY_UI_SLIDER_EPSILON) {
         my_game_obj_set_position(self->knob, x, y);
     }
 }
@@ -65,7 +72,8 @@ static void slider_sync(my_ui_widget* self) {
     }
     knob_w = slider->knob_px_w / ppm;
     knob_h = slider->knob_px_h / ppm;
-    if (slider->knob->width != knob_w || slider->knob->height != knob_h) {
+    if (fabs(slider->knob->width - knob_w) > MY_UI_SLIDER_EPSILON ||
+        fabs(slider->knob->height - knob_h) > MY_UI_SLIDER_EPSILON) {
         my_game_obj_set_size(slider->knob, knob_w, knob_h);
     }
     slider_place_knob(slider);

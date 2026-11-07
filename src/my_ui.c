@@ -5,7 +5,12 @@
 
 #include "core/my_window.h"
 
+#include <math.h>
 #include <stdlib.h>
+
+/* 像素到米换算会产生末位差异；用 1e-9 米的容差避免每帧重复 set_*。
+ * 否则每次 UI 同步都会让拾取缓存失效，并递归标脏整棵子树。 */
+#define MY_UI_LAYOUT_EPSILON 1e-9
 
 /* --------------------------------------------------------------------------
  * 侵入式链表小工具
@@ -240,13 +245,16 @@ int my_ui_widget_apply(my_ui_widget* self, double pixel_w, double pixel_h) {
     world_w = pixel_w / ppm;
     world_h = pixel_h / ppm;
 
-    if (self->base.anchor_x != 0.0 || self->base.anchor_y != 1.0) {
+    if (fabs(self->base.anchor_x) > MY_UI_LAYOUT_EPSILON ||
+        fabs(self->base.anchor_y - 1.0) > MY_UI_LAYOUT_EPSILON) {
         my_game_obj_set_anchor(&self->base, 0.0, 1.0);
     }
-    if (self->base.width != world_w || self->base.height != world_h) {
+    if (fabs(self->base.width - world_w) > MY_UI_LAYOUT_EPSILON ||
+        fabs(self->base.height - world_h) > MY_UI_LAYOUT_EPSILON) {
         my_game_obj_set_size(&self->base, world_w, world_h);
     }
-    if (self->base.x != world_x || self->base.y != world_y) {
+    if (fabs(self->base.x - world_x) > MY_UI_LAYOUT_EPSILON ||
+        fabs(self->base.y - world_y) > MY_UI_LAYOUT_EPSILON) {
         my_game_obj_set_position(&self->base, world_x, world_y);
     }
     return 1;

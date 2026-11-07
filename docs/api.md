@@ -1,6 +1,6 @@
 # microYoukai 用户 API 手册
 
-> Version: alpha4.0
+> Version: alpha4.1
 > Status: alpha
 > Target: Windows XP+ / POSIX
 > Toolchain: SDL2 + OpenGL 2.0+
@@ -37,6 +37,7 @@
 15. [完整示例](#15-完整示例)
 16. [常见问题](#16-常见问题)
 17. [内部 API 与当前边界](#17-内部-api-与当前边界)
+18. [my_audio：音频](#18-my_audio音频)
 
 ---
 
@@ -243,14 +244,16 @@ Demo 现在是一个场景栈示例：开始菜单（根场景）→ 游戏世�
 |---|---:|---|
 | `MY_OK` | `0` | 成功 |
 | `MY_ENOENT` | `-2` | 对象/条目不存在 |
+| `MY_EIO` | `-5` | 输入输出或设备操作失败 |
 | `MY_ENOMEM` | `-12` | 内存不足，或表已满 |
 | `MY_EBUSY` | `-16` | 状态冲突（如节点已经挂载） |
+| `MY_ENODEV` | `-19` | 设备不可用 |
 | `MY_EINVAL` | `-22` | 参数非法、对象无效、当前状态不允许 |
 
 构造函数（`*_new`、`*_load`）失败返回 `NULL`。窗口、渲染器、纹理等依赖
 SDL 的路径通常会用 `SDL_SetError()` 留下原因，用 `SDL_GetError()` 读取；
 `my_object_new` / `my_game_obj_new` / `my_input_new` 只可能因内存不足失败，
-不设置 SDL 错误。
+不设置 SDL 错误。音频加载与播放失败的原因通过 `my_audio_error` 读取。
 
 ```c
 if (my_object_add_child(parent, child) != MY_OK) {
@@ -331,6 +334,9 @@ y' = b*x + d*y + f
 | `my_scene`（交给 `my_game` 栈） | 成功 push/replace 后归场景栈 | 栈 pop/replace/`my_game_free` 时销毁 |
 | 场景树根 `my_window` | 创建者 | `my_window_destroy` |
 | `my_texture` | 引用计数；`my_game_obj` 持强引用 | `my_texture_put` |
+| `my_sound` | 引用计数；播放期间 `my_audio` 另持一次 | `my_sound_put` |
+| `my_music` | 引用计数；播放期间 `my_audio` 另持一次 | `my_music_put` |
+| `my_audio` | `my_game` 或创建者 | `my_audio_free`（先释放音乐；音效可延后） |
 | `my_font` | 引用计数；`my_text` 持强引用 | `my_font_put` |
 | `my_text` | 创建者，或挂载后的父节点 | `my_object_destroy` / 父节点销毁 |
 | `my_ui` | 窗口（自动挂载） | `my_ui_destroy` / 窗口销毁 |
@@ -344,10 +350,10 @@ y' = b*x + d*y + f
 ### 2.5 线程与窗口
 
 - **单线程**：事件、渲染、对象生命周期都必须在主线程。`my_ref` 不是原子操作。
-- **单窗口**：一个进程只允许一个 `my_window`，第二次 `my_window_new` 返回 `NULL`。
-- 引擎接管 SDL 的 video 子系统；`my_window_destroy` 会 `SDL_QuitSubSystem(SDL_INIT_VIDEO)`。
-- 音频、国际化库没有封装，需要时自己初始化（参考
-  `test/demo/main.c` 的 `--selftest`）。
+- **单窗口、单音频设备**：一个进程只允许一个 `my_window` 与一个 `my_audio`。
+- 引擎接管 SDL 的 video 与 audio 子系统；`my_window_destroy` 会
+  `SDL_QuitSubSystem(SDL_INIT_VIDEO)`，`my_audio_free` 会关闭音频设备并
+  `SDL_QuitSubSystem(SDL_INIT_AUDIO)`。
 
 ### 2.6 OpenGL 要求
 
@@ -383,6 +389,9 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 | [`core/my_camera.h`](../include/core/my_camera.h) | `my_camera` | 2D 正交机位：中心、旋转、可见高度、跟随 |
 | [`core/my_renderer.h`](../include/core/my_renderer.h) | `my_renderer` | GLSL 程序、场景遍历、相机 pass、排序绘制、调试线 |
 | [`core/my_texture.h`](../include/core/my_texture.h) | `my_texture` | 图片 → GL 纹理，引用计数 |
+| [`core/my_sound.h`](../include/core/my_sound.h) | `my_sound` | 已解码音效，引用计数 |
+| [`core/my_music.h`](../include/core/my_music.h) | `my_music` | 流式音乐，引用计数 |
+| [`core/my_audio.h`](../include/core/my_audio.h) | `my_audio`、`my_audio_bus`、`my_audio_options` | 设备、混音通道、音乐、音量总线 |
 | [`core/my_font.h`](../include/core/my_font.h) | `my_font` | TTF 字体，引用计数 |
 | [`core/my_text.h`](../include/core/my_text.h) | `my_text` | 文本节点：字体 + 字符串 → 纹理 |
 | [`core/my_event.h`](../include/core/my_event.h) | `my_event`、`my_listener`、`my_notifier`、`my_dispatcher` | 事件值对象、监听器、通知链、派发 |
@@ -399,7 +408,7 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 | [`game/my_ui_button.h`](../include/game/my_ui_button.h) | `my_ui_button` | 像素按钮 |
 | [`game/my_ui_slider.h`](../include/game/my_ui_slider.h) | `my_ui_slider` | 像素滑块 |
 | [`game/my_camera_view.h`](../include/game/my_camera_view.h) | `my_camera_view` | 相机在屏幕上的像素矩形（UI 控件） |
-| [`game/my_game.h`](../include/game/my_game.h) | `my_game` | 高层运行时：默认窗口/场景/相机/UI + 主循环 |
+| [`game/my_game.h`](../include/game/my_game.h) | `my_game` | 高层运行时：默认窗口/音频/场景/相机/UI + 主循环 |
 
 ### 3.3 统一入口
 
@@ -412,7 +421,7 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 默认只包含 `microYoukai.h` 即可。想控制编译依赖时：
 
 ```c
-#include "core.h"           /* 只用底层：对象/窗口/渲染/事件/输入 */
+#include "core.h"           /* 只用底层：对象/窗口/渲染/音频/事件/输入 */
 #include "game.h"           /* 玩法层，会自动带进 core */
 #include "core/my_window.h" /* 也可以直接包含单个模块 */
 ```
@@ -429,6 +438,8 @@ my_window ──────┴──────────────┘
 
 my_renderer ──→ my_window / my_scene / my_camera / my_texture
 my_texture ──→ my_object
+my_sound / my_music ──→ my_object
+my_audio ──→ my_sound / my_music
 
 my_text ──→ my_font / my_game_obj / my_texture
 my_scene ──→ my_event
@@ -437,7 +448,7 @@ my_ui ──→ my_game_obj
 my_ui_label / my_ui_button / my_ui_slider ──→ my_ui / my_text
 my_camera_view ──→ my_ui / my_camera / my_scene
 my_game ──→ my_window / my_renderer / my_scene / my_camera / my_ui /
-           my_camera_view / my_input
+           my_camera_view / my_input / my_audio
 my_button ──→ my_game_obj
 my_slider ──→ my_game_obj
 ```
@@ -925,12 +936,14 @@ my_window_present(win);
   `draw_children(scene)` 或 `my_renderer_draw_scene(scene)`；UI 用
   `my_renderer_draw_ui(ui)`。
   `draw_tree(window)` 会绘制窗口自身（默认白色铺满视口），通常不应使用。
-- 返回值是**收集到的对象数**，不是 draw call 数；`begin` 里的统计才是实际
-  绘制数（`my_renderer_object_count` / `my_renderer_draw_calls`）。
+- 返回值是**实际进入批次的对象数**，不是 draw call 数；`begin` 里的统计才是
+  实际绘制数（`my_renderer_object_count` / `my_renderer_draw_calls`）。
 - 收集顺序是深度优先；排序按 `world_z` 升序（小的先画、在后面），z 相同
   按收集顺序稳定排列，因此同层“后添加的”盖在“先添加的”上面。
 - `visible == 0` 的节点连同子树一起跳过。
-- 每个对象一次 `glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)`，即一次 draw call。
+- 相机 pass 内会按世界包围圆裁剪屏幕外对象；UI pass 与低层直接绘制不裁剪。
+- 连续且同纹理的对象会合批为一个 `glDrawArrays(GL_TRIANGLES)`；纹理切换时
+  批次拆分。`draw_calls` 是本帧批次数，不是对象数。
 
 ### 7.3 调试线段
 
@@ -1075,9 +1088,9 @@ my_renderer_end(r);
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `my_game_new(title, w, h)` | `my_game*` | 创建窗口/渲染器/根 scene/camera/UI/input/view |
+| `my_game_new(title, w, h)` | `my_game*` | 创建窗口/渲染器/音频/根 scene/camera/UI/input/view |
 | `my_game_free(self)` | `void` | 按顺序释放 my_game 拥有的一切 |
-| `my_game_window/renderer/scene/camera/input/ui/view` | 对应类型 | 访问默认/根对象 |
+| `my_game_window/renderer/audio/scene/camera/input/ui/view` | 对应类型 | 访问默认/根对象 |
 | `my_game_scene(self)` | `my_scene*` | 栈底根场景 |
 | `my_game_top_scene(self)` | `my_scene*` | 栈顶场景 |
 | `my_game_scene_count(self)` | `int` | 当前栈大小（不含尚未应用的切换） |
@@ -1416,16 +1429,17 @@ static int log_event(my_notifier* self, my_event* ev)
 - 按 `world_z` 升序排序，从后往前用 `my_game_obj_contains()` 判断；
 - 不做逐像素 alpha 测试，透明区域仍可能挡住下层。
 
-**拾取缓存**：收集/排序结果按场景版本缓存，指针移动事件不会每次都重排。
-以下操作会自动让缓存失效：
+**拾取缓存**：收集/排序结果按根子树版本缓存；纯位置/旋转/缩放变化不会
+重排，因为命中测试读取实时 transform。以下操作会让根子树缓存失效：
 
 - `add_child` / `del_child` / 对象销毁；
-- 位置、z、旋转、缩放（`my_game_obj_mark_dirty`）；
-- 尺寸、锚点、可见性、可拾取性、透明度/颜色；
-- `ops->init` 执行、窗口 resize。
+- `z` 变化（影响排序）；
+- 尺寸、锚点、可见性、可拾取性；
+- `ops->init` 执行、窗口 resize 导致的 UI 尺寸变化。
 
-因此**改对象请用 setter**：直接写 `obj->x = ...` 不会让缓存失效，下一次拾取
-可能还按旧位置判断。`my_dispatcher_pick_rebuilds()` 可以用来观察重建次数。
+因此**改对象请用 setter**：直接写 `obj->x = ...` 不会更新 world transform，
+下一次拾取可能仍按旧 transform 判断。`my_dispatcher_pick_rebuilds()` 可以
+用来观察重建次数。
 
 `focus` / `hover` / `pressed` 都是弱引用。对象销毁时 `my_object_free` 会调用
 `my_event_target_gone`，把派发器里指向它的指针清掉，所以正常销毁不会悬垂。
@@ -1981,7 +1995,12 @@ my_texture_put(extra_texture);
 my_object_destroy(&extra_text->base.base);
 my_font_put(extra_font);
 
-/* 5. 销毁窗口：递归销毁整棵 UI 场景树，再删 GL 上下文 / SDL 窗口 */
+/* 5. 音频：先释放业务持有的音效/音乐，再关闭设备 */
+my_sound_put(sound);
+my_music_put(music);
+my_audio_free(audio);
+
+/* 6. 销毁窗口：递归销毁整棵 UI 场景树，再删 GL 上下文 / SDL 窗口 */
 my_window_destroy(window);
 ```
 
@@ -2000,7 +2019,10 @@ my_window_destroy(window);
   引用会让 scene 活到 view 销毁），但世界子对象会被提前清空。
 - `my_scene` 内嵌派发器，派发器里存了 `window` 弱指针；scene 应在窗口销毁前
   销毁。若 view 还持有 scene，scene 的最终释放会延后到 view 销毁，而 view 是
-  窗口子节点，所以窗口销毁过程中仍然安全。
+  窗口子节点，所以窗口销毁过程中仍然安全；
+- `my_music` 必须在 `my_audio_free` 之前释放；音乐设备关闭后解码器可能已经
+  卸载，音乐析构会跳过 `Mix_FreeMusic` 以避免崩溃。`my_sound` 的 `Mix_Chunk`
+  不依赖解码器，可以在音频关闭后释放。
 
 ### 14.2 对象销毁
 
@@ -2414,15 +2436,122 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
   `SDL_StartTextInput()`；
 - 手柄支持按钮/轴/热插拔（最多 4 个），但输入映射把多个手柄合并成一套状态；
   没有震动、触摸板、陀螺仪和自定义映射数据库；
-- 没有音频封装（SDL_mixer 只在 selftest 里验证）；
-- 每个对象一次 draw call；拾取缓存按“场景版本”整体重建，单个对象移动会让
-  整张表失效，对象极多时需要更细的脏区域；
+- 音频只支持整段循环，不支持任意循环点、3D 定位、双音乐交叉淡化或设备热插拔；
+- 渲染按连续纹理段合批，并在相机 pass 内做包围圆裁剪；多纹理交错时仍会
+  拆成多个批次，没有纹理图集、VBO 或实例化；
+- 拾取缓存按根子树局部失效，位置/旋转/缩放变化不再触发重建；z、可见性、
+  可拾取性和树结构变化仍会重建整棵根子树；
 - 没有内置 update/动画循环；`ops->flush` 与 `my_object_flush` 需要自己遍历调用；
-- 单窗口、单线程；`my_ref` 非原子；
+- 单窗口、单线程、单音频设备；`my_ref` 非原子；
 - 没有资源管理器/热重载；纹理/字体手动加载、手动引用计数；
 - 没有场景序列化、动画、物理、粒子等更高层设施。
 
-这些是后续扩展点，不是当前 API 的隐含承诺。
+这些是后续扩展点，不是当前 API 的隐含承诺。对象数量、draw call、拾取缓存
+和内存的实测数据见 [performance.md](performance.md)。
+
+---
+
+## 18. my_audio：音频
+
+音频的完整说明、场景用法与格式建议见 [audio.md](audio.md)。本节只列出
+API 入口与硬性约束。
+
+### 18.1 生命周期
+
+```c
+my_game* game = my_game_new(...);
+my_audio* audio = my_game_audio(game);
+
+/* 设备不可用时，audio 仍然有效，但 my_audio_available 返回 0。 */
+if (my_audio_available(audio)) {
+    my_sound* sound = my_audio_load_sound(audio, "assets/click.wav");
+    if (sound != NULL) {
+        int channel = my_audio_play(audio, sound, 0, 0.8f);
+        (void)channel;
+        my_sound_put(sound);
+    }
+}
+```
+
+`my_game_free` 的顺序是：场景栈 -> UI -> 音频 -> camera/input -> renderer ->
+window。场景 `leave` 回调可以停止声音；业务持有的 `my_music` 必须在
+`my_game_free` 之前释放，`my_sound` 可以在音频关闭后释放。
+
+独立使用时：
+
+```c
+my_audio* audio = my_audio_new(NULL);
+/* 每帧 */ my_audio_update(audio);
+/* 关闭 */ my_audio_free(audio);
+```
+
+### 18.2 资源
+
+| 接口 | 说明 |
+|---|---|
+| `my_audio_load_sound(path)` | 加载音效，返回引用计数 1；失败返回 `NULL` |
+| `my_audio_load_sound_rw(src, freesrc)` | 从 `SDL_RWops` 加载音效 |
+| `my_audio_load_music(path)` | 加载音乐，返回引用计数 1；失败返回 `NULL` |
+| `my_audio_load_music_rw(src, freesrc)` | 从 `SDL_RWops` 加载音乐 |
+| `my_sound_get` / `my_sound_put` | 音效引用计数 |
+| `my_music_get` / `my_music_put` | 音乐引用计数 |
+| `my_sound_duration` | 音效时长，秒 |
+| `my_sound_name` / `my_music_name` | 加载名称，借用指针 |
+
+### 18.3 播放与控制
+
+| 接口 | 说明 |
+|---|---|
+| `my_audio_play` | SFX 总线播放，返回通道下标 |
+| `my_audio_play_bus` | 指定总线播放；MASTER 非法 |
+| `my_audio_play_fade` | SFX 总线淡入播放 |
+| `my_audio_stop` | 停止或淡出通道 |
+| `my_audio_pause` / `my_audio_resume` | 暂停/恢复通道 |
+| `my_audio_stop_all` / `my_audio_pause_all` / `my_audio_resume_all` | 全体音效通道 |
+| `my_audio_channel_playing` / `my_audio_channel_paused` | 通道状态 |
+| `my_audio_channel_bus` / `my_audio_channel_volume` / `my_audio_channel_effective_volume` | 通道信息 |
+| `my_audio_set_channel_volume` | 修改通道基础音量 |
+| `my_audio_playing_channels` | 当前活动通道数 |
+
+### 18.4 音乐
+
+| 接口 | 说明 |
+|---|---|
+| `my_audio_play_music` | 播放音乐；同一时间只有一条音乐流 |
+| `my_audio_stop_music` | 停止或淡出音乐 |
+| `my_audio_pause_music` / `my_audio_resume_music` | 暂停/恢复音乐 |
+| `my_audio_music_playing` / `my_audio_music_paused` | 音乐状态 |
+| `my_audio_set_music_volume` / `my_audio_music_volume` | 音乐基础音量 |
+| `my_audio_current_music` | 当前音乐，借用指针 |
+
+### 18.5 音量总线
+
+```c
+my_audio_set_master_volume(audio, 0.8f);
+my_audio_set_bus_volume(audio, MY_AUDIO_BUS_MUSIC, 0.5f);
+my_audio_set_bus_volume(audio, MY_AUDIO_BUS_SFX, 0.9f);
+my_audio_set_bus_volume(audio, MY_AUDIO_BUS_UI, 0.7f);
+```
+
+最终音量 = 资源/通道音量 × 所属总线音量 × MASTER 音量。`MY_AUDIO_BUS_MASTER`
+只能用于音量控制，不能传给 `my_audio_play_bus`。
+
+### 18.6 错误与降级
+
+- 设备不可用：`my_audio_available` 返回 0，播放返回 `MY_ENODEV`；
+- 加载失败：返回 `NULL`，原因在 `my_audio_error`；
+- 没有空闲通道：`my_audio_play` 返回 `MY_EBUSY`；
+- 非法参数或 MASTER 播放总线：`MY_EINVAL`；
+- `my_audio_new` 仅在内存不足或已有另一个 `my_audio` 时返回 `NULL`。
+
+### 18.7 当前限制
+
+- 只有一条音乐流，不能双音乐交叉淡化；
+- 循环只能循环整段音频，不支持任意采样点循环；
+- 不支持 3D 定位、距离衰减、声像或多 listener；
+- 不支持设备热插拔；
+- 音频对象不随场景树自动销毁，场景需要显式停止/释放自己的资源；
+- 所有音频接口只在主线程调用。
 
 ---
 
@@ -2437,6 +2566,9 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_camera.h` | `my_camera_new` `my_camera_destroy` `my_camera_valid` `my_camera_get` `my_camera_put` `my_camera_set_position` `my_camera_set_rotation` `my_camera_set_view_height` `my_camera_view_height` `my_camera_zoom_by` `my_camera_set_clear_color` `my_camera_view_matrix` `my_camera_world_to_view` `my_camera_view_to_world` `my_camera_world_x` `my_camera_world_y` `my_camera_world_rotation` `my_camera_follow` `my_camera_clear_follow` `my_camera_set_follow_offset` `my_camera_set_deadzone` `my_camera_set_bounds` `my_camera_clear_bounds` `my_camera_update` |
 | `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_begin_camera` `my_renderer_end_camera` `my_renderer_draw_scene` `my_renderer_draw_camera` `my_renderer_draw_ui` `my_renderer_screenshot` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |
 | `my_texture.h` | `my_texture_load` `my_texture_from_surface` `my_texture_get` `my_texture_put` `my_texture_valid` `my_texture_id` `my_texture_width` `my_texture_height` |
+| `my_sound.h` | `my_sound_get` `my_sound_put` `my_sound_valid` `my_sound_duration` `my_sound_name` |
+| `my_music.h` | `my_music_get` `my_music_put` `my_music_valid` `my_music_name` |
+| `my_audio.h` | `my_audio_options_default` `my_audio_new` `my_audio_free` `my_audio_valid` `my_audio_available` `my_audio_error` `my_audio_frequency` `my_audio_channels` `my_audio_chunk_size` `my_audio_channel_count` `my_audio_decoder_flags` `my_audio_load_sound` `my_audio_load_sound_rw` `my_audio_load_music` `my_audio_load_music_rw` `my_audio_set_bus_volume` `my_audio_bus_volume` `my_audio_set_master_volume` `my_audio_master_volume` `my_audio_play` `my_audio_play_bus` `my_audio_play_fade` `my_audio_stop` `my_audio_pause` `my_audio_resume` `my_audio_channel_playing` `my_audio_channel_paused` `my_audio_set_channel_volume` `my_audio_channel_volume` `my_audio_channel_effective_volume` `my_audio_channel_bus` `my_audio_playing_channels` `my_audio_stop_all` `my_audio_pause_all` `my_audio_resume_all` `my_audio_play_music` `my_audio_stop_music` `my_audio_pause_music` `my_audio_resume_music` `my_audio_music_playing` `my_audio_music_paused` `my_audio_set_music_volume` `my_audio_music_volume` `my_audio_current_music` `my_audio_update` |
 | `my_font.h` | `my_font_load` `my_font_get` `my_font_put` `my_font_valid` `my_font_point_size` `my_font_height` `my_font_ttf` |
 | `my_text.h` | `my_text_new` `my_text_valid` `my_text_set_text` `my_text_set_font` `my_text_set_ppm` `my_text_place_screen` `my_text_string` `my_text_font` `my_text_pixel_width` `my_text_pixel_height` |
 | `my_ui.h` | `my_ui_new` `my_ui_destroy` `my_ui_valid` `my_ui_update` `my_ui_rect_init` `my_ui_rect_set_pos` `my_ui_rect_set_size` `my_ui_rect_set_anchor` `my_ui_widget_set_rect` `my_ui_widget_set_anchor` `my_ui_widget_refresh` `my_ui_panel_new` `my_ui_panel_valid` `my_ui_panel_set_color` |
@@ -2444,7 +2576,7 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 | `my_ui_button.h` | `my_ui_button_new` `my_ui_button_valid` `my_ui_button_set_color` `my_ui_button_set_text` `my_ui_button_clicks` `my_ui_button_hovered` `my_ui_button_pressed` |
 | `my_ui_slider.h` | `my_ui_slider_new` `my_ui_slider_valid` `my_ui_slider_set_value` `my_ui_slider_value` `my_ui_slider_dragging` `my_ui_slider_set_colors` |
 | `my_camera_view.h` | `my_camera_view_new` `my_camera_view_new_fullscreen` `my_camera_view_destroy` `my_camera_view_valid` `my_camera_view_camera` `my_camera_view_scene` `my_camera_view_set_camera` `my_camera_view_set_scene` `my_camera_view_set_event_fn` `my_camera_view_get_event_fn` `my_camera_view_set_rect` `my_camera_view_set_anchor` `my_camera_view_set_fullscreen` `my_camera_view_refresh` `my_camera_view_pixel_rect` `my_camera_view_pixel_to_world` `my_camera_view_world_to_pixel` `my_camera_view_visible_rect` `my_camera_view_draw_grid` `my_camera_view_draw_axes` `my_camera_view_begin_render` `my_camera_view_draw_scene` `my_camera_view_end_render` `my_camera_view_draw` |
-| `my_game.h` | `my_game_new` `my_game_free` `my_game_valid` `my_game_window` `my_game_renderer` `my_game_scene` `my_game_top_scene` `my_game_scene_count` `my_game_scene_at` `my_game_camera` `my_game_input` `my_game_ui` `my_game_view` `my_game_create_ui` `my_game_push_scene` `my_game_pop_scene` `my_game_replace_scene` `my_game_apply_scene_changes` `my_game_dispatch_event` `my_game_set_update` `my_game_set_world_draw` `my_game_set_before_present` `my_game_mainloop` `my_game_run_frames` `my_game_step` `my_game_draw` `my_game_quit` `my_game_should_close` `my_game_frame_count` `my_game_dt` `my_game_elapsed` `my_game_set_frame_delay` |
+| `my_game.h` | `my_game_new` `my_game_free` `my_game_valid` `my_game_window` `my_game_renderer` `my_game_audio` `my_game_scene` `my_game_top_scene` `my_game_scene_count` `my_game_scene_at` `my_game_camera` `my_game_input` `my_game_ui` `my_game_view` `my_game_create_ui` `my_game_push_scene` `my_game_pop_scene` `my_game_replace_scene` `my_game_apply_scene_changes` `my_game_dispatch_event` `my_game_set_update` `my_game_set_world_draw` `my_game_set_before_present` `my_game_mainloop` `my_game_run_frames` `my_game_step` `my_game_draw` `my_game_quit` `my_game_should_close` `my_game_frame_count` `my_game_dt` `my_game_elapsed` `my_game_set_frame_delay` |
 | `my_version.h` | `my_version_string` `my_version_number` |
 | `my_event.h` | `my_object_listen` `my_object_listen_capture` `my_object_unlisten` `my_dispatcher_notifier_add` `my_dispatcher_notifier_del` `my_dispatcher_init` `my_dispatcher_free` `my_dispatcher_set_root` `my_dispatcher_push` `my_dispatcher_flush` `my_dispatcher_dispatch_now` `my_dispatcher_focus` `my_dispatcher_hover` `my_dispatcher_pressed` `my_dispatcher_set_focus` `my_dispatcher_clear_hover` `my_dispatcher_clear_pointer` `my_dispatcher_pick` `my_dispatcher_pick_rebuilds` `my_dispatcher_dropped` `my_event_target_gone` |
 | `my_input.h` | `my_input_new` `my_input_free` `my_input_bind_key` `my_input_bind_key_pair` `my_input_bind_mouse` `my_input_bind_gamepad_button` `my_input_bind_gamepad_axis` `my_input_set_deadzone` `my_input_deadzone` `my_input_attach` `my_input_detach` `my_input_begin_frame` `my_input_down` `my_input_pressed` `my_input_released` `my_input_axis` `my_input_action_count` `my_input_action_name` |

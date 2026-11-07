@@ -29,6 +29,7 @@ typedef struct game_scene_cmd {
 struct my_game {
     my_window* window;
     my_renderer* renderer;
+    my_audio* audio;
     my_camera* camera;
     my_input* input;
     my_notifier* input_node;
@@ -383,6 +384,13 @@ my_game* my_game_new(const char* title, int pixel_width, int pixel_height) {
         return NULL;
     }
 
+    /* 音频设备失败时 my_audio_new 返回静音对象，不阻止游戏启动。 */
+    self->audio = my_audio_new(NULL);
+    if (self->audio == NULL) {
+        my_game_free(self);
+        return NULL;
+    }
+
     root = my_scene_new(self->window, "game.scene");
     if (root == NULL) {
         my_game_free(self);
@@ -487,6 +495,10 @@ void my_game_free(my_game* self) {
     self->ui_capacity = 0;
     self->view = NULL;
 
+    /* 场景与 UI 已销毁；此时音频仍可被 leave 回调访问，随后统一关闭设备。 */
+    my_audio_free(self->audio);
+    self->audio = NULL;
+
     my_camera_destroy(self->camera);
     my_input_free(self->input);
     my_renderer_free(self->renderer);
@@ -509,6 +521,10 @@ my_window* my_game_window(my_game* self) {
 
 my_renderer* my_game_renderer(my_game* self) {
     return my_game_valid(self) ? self->renderer : NULL;
+}
+
+my_audio* my_game_audio(my_game* self) {
+    return my_game_valid(self) ? self->audio : NULL;
 }
 
 my_scene* my_game_scene(my_game* self) {
@@ -870,6 +886,9 @@ int my_game_step(my_game* self) {
     for (i = 0; i < self->scene_count; i++) {
         my_scene_update(self->scenes[i], dt);
     }
+
+    /* 回收本帧结束的音效/音乐引用，并推进音效淡入。 */
+    my_audio_update(self->audio);
 
     /* 目标对象在场景 update 中移动，因此相机跟随必须在其后执行。 */
     my_camera_update(self->camera, dt);

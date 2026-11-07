@@ -72,6 +72,9 @@
 		<Unit filename="include/core/my_object.h" />
 		<Unit filename="include/core/my_game_obj.h" />
 		<Unit filename="include/core/my_texture.h" />
+		<Unit filename="include/core/my_sound.h" />
+		<Unit filename="include/core/my_music.h" />
+		<Unit filename="include/core/my_audio.h" />
 		<Unit filename="include/core/my_font.h" />
 		<Unit filename="include/core/my_text.h" />
 		<Unit filename="include/core/my_event.h" />
@@ -103,6 +106,16 @@
 		<Unit filename="src/my_texture.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="src/my_sound.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_music.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_audio.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_audio_internal.h" />
 		<Unit filename="src/my_font.c">
 			<Option compilerVar="CC" />
 		</Unit>

@@ -1,6 +1,6 @@
 # microYoukai
 
-> Version: alpha4.0
+> Version: alpha4.1
 > Status: alpha
 > Target: Windows XP+ / POSIX
 
@@ -25,10 +25,14 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
 - **窗口**：`my_window`，SDL 窗口 + GL 上下文 + 事件泵 + 屏幕空间坐标换算，
   固定 UI 视口宽度（默认 12.8m）；
 - **渲染**：`my_renderer`，OpenGL 2.0 / GLSL 1.10，按 `world_z` 稳定排序，
-  纹理/纯色、UV 子矩形、翻转、透明度、调试线段；
+  相机包围圆裁剪，按连续纹理段合批绘制；纹理/纯色、UV 子矩形、翻转、
+  透明度、调试线段；
 - **纹理**：`my_texture`，PNG/JPG 加载、引用计数、自动垂直翻转；
+- **音频**：`my_audio` + `my_sound` / `my_music`，SDL2_mixer 后端，WAV/OGG/MP3，
+  多通道音效、单音乐流、主/音乐/音效/UI 音量总线、暂停/恢复、淡入淡出、
+  播放期引用计数与设备不可用时的静音降级；
 - **事件**：命中测试 → 捕获 → 目标 → 冒泡，捕获监听器、hover/focus/指针捕获，
-  合成 ENTER/LEAVE、FOCUS_IN/OUT，拾取结果按场景版本缓存；
+  合成 ENTER/LEAVE、FOCUS_IN/OUT，拾取结果按根子树版本缓存；
 - **输入映射**：`my_input`，键盘/鼠标/手柄 → 具名动作，轴、边沿、按住状态；
 - **屏幕文字**：`my_font` + `my_text`，TTF 渲染、HUD 像素定位、颜色染色；
 - **像素 UI**：`my_ui` 像素坐标布局，面板、标签、按钮、滑块，支持锚点、
@@ -41,8 +45,8 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
   矩形 UI 控件，支持一个世界多机位、分屏/画中画，UI 固定屏幕空间；
 - **场景栈**：`my_scene_ops` 生命周期（enter/leave/pause/resume/update），
   根场景替换、`ADDITIVE` 并行层、`MODAL` 暂停/输入屏障、帧尾延迟切换；
-- **应用运行时**：`my_game` 自动创建窗口/渲染器/根场景/camera/UI/input，
-  管理场景栈，跑主循环（事件、场景 update、dt、相机跟随、UI 布局、
+- **应用运行时**：`my_game` 自动创建窗口/渲染器/根场景/camera/UI/input/audio，
+  管理场景栈，跑主循环（事件、场景 update、dt、相机跟随、音频维护、UI 布局、
   场景栈 pass、UI pass、present），业务只写场景回调和内容；
 - **渲染辅助**：`my_renderer_screenshot` 存 PNG；`my_camera_view_draw_grid`
   / `draw_axes` 画米制网格和坐标轴；
@@ -51,7 +55,8 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
 - **场景 Demo**：开始菜单、游戏世界、暂停 modal 与 F3 additive 调试层；
   场景 enter/leave 控制各自 UI，共用相机与主显示区域；
 - **自动测试**：`--autotest` 覆盖场景生命周期、延迟替换、modal 暂停与输入
-  屏障、additive 并行更新、输入派发、UI 按钮、ESC/F3、相机跟随与截图；
+  屏障、additive 并行更新、输入派发、UI 按钮、ESC/F3、相机跟随、音频资源/
+  通道/音乐、同纹理合批、相机裁剪、拾取缓存与截图；
 - **XP 兼容**：PE 子系统 5.01、静态链接 gcc/C++ 运行时、DLL 随构建复制。
 
 ## API 分层
@@ -59,7 +64,7 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
 | 头文件 | 内容 | 使用场景 |
 |---|---|---|
 | [`microYoukai.h`](include/microYoukai.h) | `core.h` + `game.h` | 普通游戏/工具，一次引入全部 |
-| [`core.h`](include/core.h) | 对象、几何、窗口、渲染、场景/相机、纹理、字体/文字、事件、输入 | 只依赖底层，不引入控件/UI |
+| [`core.h`](include/core.h) | 对象、几何、窗口、渲染、场景/相机、纹理、音频、字体/文字、事件、输入 | 只依赖底层，不引入控件/UI |
 | [`game.h`](include/game.h) | `my_button`、`my_slider`、`my_ui`、`my_camera_view`、`my_game` | 玩法/UI 层（会自动带进 core） |
 
 ```c
@@ -77,7 +82,7 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
 #include "microYoukai.h"
 
 printf("%s (%#x)\n", my_version_string(), my_version_number());
-/* alpha4.0 (0x40000) */
+/* alpha4.1 (0x40100) */
 ```
 
 ## 最小程序
@@ -198,7 +203,7 @@ Windows 上 demo 构建后会将运行期 DLL 复制到 `test/demo/bin/Debug` /
 
 ### 质量门禁
 
-alpha4.0 的提交前检查：
+alpha4.1 的提交前检查：
 
 ```bat
 win32sdk\MinGW\bin\mingw32-make.exe clean
@@ -239,7 +244,7 @@ win32sdk\MinGW\bin\mingw32-make.exe selftest
 test\demo\bin\Debug\microYoukai.exe                  :: 一直运行；开始菜单 ESC 退出
 test\demo\bin\Debug\microYoukai.exe --frames 300     :: 跑 300 帧后退出
 test\demo\bin\Debug\microYoukai.exe --shot out.png   :: 第二帧存 PNG
-test\demo\bin\Debug\microYoukai.exe --autotest       :: 场景栈 + 合成事件测试
+test\demo\bin\Debug\microYoukai.exe --autotest       :: 场景栈 + 合成事件 + 音频测试
 test\demo\bin\Debug\microYoukai.exe --selftest       :: SDL/GL/图片/字体/音频加载自检
 ```
 
@@ -269,12 +274,12 @@ microYoukai/
 │   ├── microYoukai.h 统一入口（品牌名，CamelCase）
 │   ├── core.h        底层 API 入口
 │   ├── game.h        玩法层 API 入口
-│   ├── core/         my_object / 窗口 / 渲染 / 场景 / 相机 / 事件 / 输入 ...
+│   ├── core/         my_object / 窗口 / 渲染 / 场景 / 相机 / 音频 / 事件 / 输入 ...
 │   └── game/         世界控件 / 像素 UI / my_camera_view / my_game
 ├── src/              引擎实现（编译进静态库，不含 main）
 ├── test/demo/        独立 demo 子项目：main.c + Makefile + README
 │   └── bin/          demo 可执行文件与运行期 DLL（按 Debug/Release 分目录）
-├── docs/             README / game / scene / api / camera / object / events / style / testing / versioning
+├── docs/             README / game / scene / api / audio / camera / object / events / style / testing / versioning
 ├── CHANGELOG.md      版本变更记录
 ├── win32sdk/         内置 MinGW 与 SDL2/SDL2_image/ttf/mixer/gettext
 ├── obj/              引擎中间文件（按 Debug/Release 分目录）
@@ -297,10 +302,12 @@ microYoukai/
 | [docs/scene.md](docs/scene.md) | 场景栈：生命周期、根替换、modal/additive、输入屏障、延迟切换、demo 结构 |
 | [docs/api.md](docs/api.md) | 用户 API 手册：公开函数、所有权、事件、输入、UI、完整示例、FAQ |
 | [docs/camera.md](docs/camera.md) | 场景与相机：`my_scene`、`my_camera`、`my_camera_view`、多机位、分屏与坐标换算 |
+| [docs/audio.md](docs/audio.md) | 音频：设备、`my_sound` / `my_music`、音量总线、淡入淡出、资源生命周期、静音降级 |
+| [docs/performance.md](docs/performance.md) | 性能评估：对象数量、draw call、拾取缓存、内存、60 FPS 预算与优化优先级 |
 | [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机与内核对照 |
 | [docs/events.md](docs/events.md) | 事件与输入的分层、派发规则、通知链与测试覆盖 |
 | [docs/testing.md](docs/testing.md) | 构建矩阵、测试分层、质量门禁与截图约定 |
-| [docs/versioning.md](docs/versioning.md) | 版本号、兼容性策略与 alpha4.0 状态 |
+| [docs/versioning.md](docs/versioning.md) | 版本号、兼容性策略与 alpha4.1 状态 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [test/demo/README.md](test/demo/README.md) | demo 子项目的构建、链接方式与操作说明 |
 
@@ -372,20 +379,25 @@ int main(int argc, char* argv[])
 
 ## 状态与边界
 
-alpha4.0 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正交相机、纹理、
-事件捕获/目标/冒泡、键盘/鼠标/手柄输入、拾取缓存、TTF 屏幕文字、像素 UI
-以及世界空间控件。
+alpha4.1 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正交相机、纹理、
+音频、事件捕获/目标/冒泡、键盘/鼠标/手柄输入、拾取缓存、TTF 屏幕文字、
+像素 UI 以及世界空间控件。
 
 当前限制：
 
-- 单窗口、单线程；
-- 每个对象一次 draw call；
-- 拾取缓存按场景版本整体重建；
-- 无逐像素命中、文本输入/IME、震动/触摸板、音频封装、资源管理；
+- 单窗口、单线程、单音频设备；
+- 每个对象先变换到世界空间，再按连续纹理段合批；多纹理交错时仍会拆成多个
+  批次，没有纹理图集和实例化；
+- 相机 pass 会按包围圆裁剪屏幕外对象；没有空间分区或层级裁剪；
+- 拾取缓存按根子树版本局部失效，位置变化不触发重建；z、可见性和树结构变化
+  仍会触发整棵根子树重建；
+- 音频只支持整段循环，不支持任意循环点、3D 定位或双音乐交叉淡化；
+- 无逐像素命中、文本输入/IME、震动/触摸板、统一资源管理；
 - 无场景序列化、动画系统、物理系统；
 - 无离屏 FBO、场景纹理合成或可替换渲染管线。
 
-详细边界见 [docs/api.md 第 17 节](docs/api.md#17-内部-api-与当前边界)。
+详细边界见 [docs/api.md 第 17 节](docs/api.md#17-内部-api-与当前边界)，
+性能数据与优化优先级见 [docs/performance.md](docs/performance.md)。
 
 ## 许可
 

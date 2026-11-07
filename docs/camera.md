@@ -1,6 +1,6 @@
 # 相机、场景与多机位
 
-> Version: alpha4.0
+> Version: alpha4.1
 > Status: alpha
 
 相关头文件：

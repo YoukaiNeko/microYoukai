@@ -16,11 +16,12 @@
  *   - 一个根 my_scene；
  *   - 一台全屏正交相机，初始中心为默认视口中心，可见高度为窗口高度；
  *   - 一个像素 UI 根节点和一个全屏 my_camera_view；
- *   - 一个已挂接到窗口事件链的 my_input。
+ *   - 一个已挂接到窗口事件链的 my_input；
+ *   - 一个音频子系统 my_audio。
  *
  * 每帧顺序：
  *   my_input_begin_frame -> my_window_pump -> 全局 update 回调 ->
- *   场景栈 update -> my_camera_update -> UI 布局 ->
+ *   场景栈 update -> my_audio_update -> my_camera_update -> UI 布局 ->
  *   相机 pass + 场景栈（底到顶）-> UI pass -> present -> 帧率限制 ->
  *   应用本帧排队的场景切换。
  *
@@ -37,6 +38,7 @@
 #ifndef MICRO_YOUKAI_MY_GAME_H
 #define MICRO_YOUKAI_MY_GAME_H
 
+#include "core/my_audio.h"
 #include "core/my_camera.h"
 #include "core/my_input.h"
 #include "core/my_renderer.h"
@@ -67,8 +69,8 @@ typedef void (*my_game_draw_fn)(my_game* game, my_renderer* renderer,
  * 因此也只能有一个 my_game。 */
 my_game* my_game_new(const char* title, int pixel_width, int pixel_height);
 
-/* 停止并释放 my_game 拥有的全部对象：UI、view、camera、场景栈、input、
- * renderer、window。释放顺序保证场景 leave 回调仍可访问 UI。 */
+/* 停止并释放 my_game 拥有的全部对象：场景栈、UI、音频、view、camera、
+ * input、renderer、window。释放顺序保证场景 leave 回调仍可访问 UI 与音频。 */
 void my_game_free(my_game* self);
 
 int my_game_valid(const my_game* self);
@@ -82,6 +84,10 @@ my_camera* my_game_camera(my_game* self);
 my_input* my_game_input(my_game* self);
 my_ui* my_game_ui(my_game* self);
 my_camera_view* my_game_view(my_game* self);
+
+/* 音频子系统。设备不可用时仍返回有效对象，播放接口返回 MY_ENODEV，
+ * 使用前可通过 my_audio_available 查询。 */
+my_audio* my_game_audio(my_game* self);
 
 /* 创建额外 UI 根节点，例如菜单、HUD 或暂停界面。my_game 拥有该 UI，并自动
  * 每帧 update 与 draw。返回的 my_ui 不得由调用者 destroy。默认 z 为 1000，

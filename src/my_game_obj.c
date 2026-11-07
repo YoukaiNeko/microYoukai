@@ -50,19 +50,26 @@ int my_game_obj_valid(const my_game_obj* self) {
  * 脏标记：自身 + 整棵子树（父变换变了，后代的世界坐标都失效）
  * 约定：场景树里的节点都是 my_game_obj 派生类型，所以这里直接 container_of。
  * -------------------------------------------------------------------------- */
-void my_game_obj_mark_dirty(my_game_obj* self) {
+static void mark_dirty_tree(my_game_obj* self) {
     my_object* child;
 
     if (!my_game_obj_valid(self)) {
         return;
     }
-    my_event_pick_invalidate();
     self->world_dirty = 1;
-
     for (child = my_object_first_child(&self->base); child != NULL;
          child = my_object_next_sibling(child)) {
-        my_game_obj_mark_dirty(MY_CONTAINER_OF(child, my_game_obj, base));
+        mark_dirty_tree(MY_CONTAINER_OF(child, my_game_obj, base));
     }
+}
+
+void my_game_obj_mark_dirty(my_game_obj* self) {
+    if (!my_game_obj_valid(self)) {
+        return;
+    }
+    /* 位置/旋转/缩放只影响世界矩阵；拾取查询使用实时 transform，
+     * 因此不需要废弃拾取缓存。z 排序变化由 set_z 单独处理。 */
+    mark_dirty_tree(self);
 }
 
 /* --------------------------------------------------------------------------
@@ -353,6 +360,7 @@ void my_game_obj_set_z(my_game_obj* self, double z) {
     if (!my_game_obj_valid(self)) return;
     self->z = z;
     my_game_obj_mark_dirty(self);
+    my_event_pick_invalidate_obj(&self->base); /* z 决定拾取排序 */
 }
 
 void my_game_obj_set_rotation(my_game_obj* self, double degrees) {
@@ -372,14 +380,14 @@ void my_game_obj_set_size(my_game_obj* self, double width, double height) {
     if (!my_game_obj_valid(self)) return;
     self->width = width;
     self->height = height;
-    my_event_pick_invalidate();
+    my_event_pick_invalidate_obj(&self->base);
 }
 
 void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y) {
     if (!my_game_obj_valid(self)) return;
     self->anchor_x = anchor_x;
     self->anchor_y = anchor_y;
-    my_event_pick_invalidate();
+    my_event_pick_invalidate_obj(&self->base);
 }
 
 /* 纹理是强引用：先 get 新的，再 put 旧的（同一个纹理时也不会提前释放） */
@@ -409,7 +417,6 @@ void my_game_obj_set_color(my_game_obj* self, double r, double g, double b, doub
     self->render.g = g;
     self->render.b = b;
     self->render.a = a;
-    my_event_pick_invalidate();
 }
 
 void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, double v1) {
@@ -439,13 +446,12 @@ void my_game_obj_set_alpha(my_game_obj* self, double alpha) {
     if (alpha < 0.0) alpha = 0.0;
     if (alpha > 1.0) alpha = 1.0;
     self->render.a = alpha;
-    my_event_pick_invalidate();
 }
 
 void my_game_obj_set_visible(my_game_obj* self, int visible) {
     if (!my_game_obj_valid(self)) return;
     self->visible = visible != 0;
-    my_event_pick_invalidate();
+    my_event_pick_invalidate_obj(&self->base);
 }
 
 int my_game_obj_visible(const my_game_obj* self) {
@@ -456,7 +462,7 @@ void my_game_obj_set_pickable(my_game_obj* self, int pickable) {
     if (!my_game_obj_valid(self)) return;
     if (self->pickable == (pickable != 0)) return;
     self->pickable = pickable != 0;
-    my_event_pick_invalidate();
+    my_event_pick_invalidate_obj(&self->base);
 }
 
 int my_game_obj_pickable(const my_game_obj* self) {

@@ -59,7 +59,7 @@ endif
 PROJDIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 
 APP         := microYoukai
-APP_VERSION := alpha4.0
+APP_VERSION := alpha4.1
 SRCDIR      := src
 INCDIR := include
 OBJDIR := obj
@@ -198,18 +198,22 @@ Debug: debug
 Release: release
 
 $(LIB_DEBUG): $(OBJS_DEBUG) | $(DEBUG_LIBDIR)
+	$(info Linking (DEBUG) $^ -> $@)
 	@$(call RM_FILE,$@)
-	$(AR) rcs $@ $^
+	@$(AR) rcs $@ $^
 
 $(LIB_RELEASE): $(OBJS_RELEASE) | $(RELEASE_LIBDIR)
+	$(info Linking (RELEASE) $^ -> $@)
 	@$(call RM_FILE,$@)
-	$(AR) rcs $@ $^
+	@$(AR) rcs $@ $^
 
 $(DEBUG_OBJDIR)/%.o: $(SRCDIR)/%.c | $(DEBUG_OBJDIR) $(BUILDTMP)
-	$(CC) $(CPPFLAGS) $(CFLAGS_DEBUG) -c $< -o $@
+	$(info Compiling (DEBUG) $< -> $@)
+	@$(CC) $(CPPFLAGS) $(CFLAGS_DEBUG) -c $< -o $@
 
 $(RELEASE_OBJDIR)/%.o: $(SRCDIR)/%.c | $(RELEASE_OBJDIR) $(BUILDTMP)
-	$(CC) $(CPPFLAGS) $(CFLAGS_RELEASE) -c $< -o $@
+	$(info Compiling (RELEASE) $< -> $@)
+	@$(CC) $(CPPFLAGS) $(CFLAGS_RELEASE) -c $< -o $@
 
 $(DEBUG_OBJDIR) $(RELEASE_OBJDIR) $(DEBUG_LIBDIR) $(RELEASE_LIBDIR) $(BUILDTMP):
 	@$(call MKDIRP,$@)

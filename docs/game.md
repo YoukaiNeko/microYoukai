@@ -1,12 +1,12 @@
 # my_game：高层应用运行时
 
-> Version: alpha4.0
+> Version: alpha4.1
 > Status: alpha
 
 `my_game` 统一管理以下运行时职责：
 
-- 创建窗口、OpenGL 渲染器、根 `my_scene`、`my_camera`、默认 UI 与全屏
-  相机显示区域；
+- 创建窗口、OpenGL 渲染器、根 `my_scene`、`my_camera`、默认 UI、全屏
+  相机显示区域与音频子系统；
 - 创建并挂接 `my_input`；
 - 维护场景栈：根场景替换、additive/modal 叠加、暂停/恢复与延迟切换；
 - 执行主循环：事件泵、场景 update、dt、相机跟随、UI 布局、场景栈与 UI
@@ -111,6 +111,7 @@ my_input + while (...) { ... }`，业务侧不再接触主循环、viewport、�
 | `my_input` | `my_game_input` | 已挂接到窗口事件链，可直接绑定动作 |
 | `my_ui` | `my_game_ui` | 主像素 UI 根节点，默认 `z=1000` |
 | `my_camera_view` | `my_game_view` | 全屏相机显示区域，属于主 UI |
+| `my_audio` | `my_game_audio` | 音频设备与混音器；设备失败时静音降级 |
 
 默认世界坐标原点在窗口左下角：800×600 对应 12.8×9.6m，相机中心
 `(6.4, 4.8)`。需要其他取景时，设置 `my_game_camera(game)`。
@@ -119,8 +120,8 @@ my_input + while (...) { ... }`，业务侧不再接触主循环、viewport、�
 自动 enter。这样业务可以在 `my_game_new` 之后给默认根场景设置
 `my_scene_ops`，不会错过 `enter` 回调。
 
-窗口是单例，所以一个进程只能有一个 `my_game`。需要完全自定义这些对象时，
-继续用底层 API（见 [api.md](api.md)）即可。
+窗口与音频设备都是单例，所以一个进程只能有一个 `my_game`。需要完全自定义
+这些对象时，继续用底层 API（见 [api.md](api.md)）即可。
 
 窗口创建会自动尝试 4x / 2x MSAA；vsync 成功时 `my_game` 的默认帧间隔是 0，
 而不是再叠加 16ms sleep。`my_window_msaa_samples()` / `my_window_vsync()` 可查。
@@ -137,6 +138,7 @@ my_window_pump           事件翻译 + UI/scene 派发
 计算 dt（上限 0.1s）
 全局 update 回调         可选；业务全局状态
 场景栈 update            底 -> 顶；被 modal 暂停的场景跳过
+my_audio_update          回收结束的音效/音乐，推进淡入
 my_camera_update         跟随、平滑、死区、边界
 UI 布局                  my_ui_update
 renderer_begin           清屏 + GL 状态
@@ -387,22 +389,22 @@ demo 的 `--autotest` 使用 `SDL_PushEvent` 注入事件并记录状态，必�
 my_game* game = my_game_new(...);   /* 引用计数 1 的默认对象全部归 my_game */
 /* ... 使用 ... */
 my_game_free(game);                /* 场景栈 leave/销毁 -> UI（view 放掉
-                                    camera/scene）-> camera/input ->
+                                    camera/scene）-> audio -> camera/input ->
                                     renderer -> window */
 ```
 
 - 根场景和所有 overlay 场景由场景栈持有；pop/replace 时栈会 `leave` 并从
   栈顶向下销毁整棵世界树；
+- 场景与 UI 销毁后音频仍然有效，因此 `leave` 回调可以停止声音或播放 UI
+  提示音；音频最后关闭设备；
+- 音频资源（`my_sound` / `my_music`）必须在 `my_game_free` 之前由业务释放；
 - 不得在 `my_game_free` 之前单独销毁 `my_game_scene`、栈内场景、
-  `my_game_camera`、`my_game_ui`、`my_game_view`、`my_game_renderer` 或
-  `my_game_window`；
+  `my_game_camera`、`my_game_ui`、`my_game_view`、`my_game_audio`、
+  `my_game_renderer` 或 `my_game_window`；
 - 如需提前移除场景，应使用 `my_game_pop_scene` / `my_game_replace_scene`；
   不得对仍在栈中的场景调用 `my_scene_destroy`；
 - `my_game_free(NULL)` 安全。构造失败时 `my_game_new` 返回 `NULL`，原因在
   `SDL_GetError()`。
-
-`my_game_free(NULL)` 安全。构造失败时 `my_game_new` 返回 `NULL`，原因在
-`SDL_GetError()`。
 
 ---
 

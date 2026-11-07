@@ -206,7 +206,6 @@ void my_dispatcher_set_root(my_dispatcher* self, my_game_obj* root) {
     self->hover = NULL;
     self->pressed = NULL;
     self->pick_ready = 0;
-    my_event_pick_invalidate();
 }
 
 void my_dispatcher_clear_hover(my_dispatcher* self) {
@@ -263,6 +262,22 @@ void my_event_pick_invalidate(void) {
     g_pick_generation++;
     if (g_pick_generation == 0u) {
         g_pick_generation = 1u;
+    }
+}
+
+void my_event_pick_invalidate_obj(my_object* obj) {
+    my_object* root;
+
+    if (!my_object_valid(obj)) {
+        return;
+    }
+    root = obj;
+    while (root->parent != NULL) {
+        root = root->parent;
+    }
+    root->pick_version++;
+    if (root->pick_version == 0u) {
+        root->pick_version = 1u;
     }
 }
 
@@ -378,6 +393,7 @@ static void pick_rebuild(my_dispatcher* self) {
               pick_compare);
     }
     self->pick_generation = g_pick_generation;
+    self->pick_root_version = window_root(self)->base.pick_version;
     self->pick_ready = self->pick_failed ? 0 : 1;
     self->pick_rebuilds++;
 }
@@ -389,7 +405,8 @@ my_game_obj* my_dispatcher_pick(my_dispatcher* self, double wx, double wy) {
         return NULL;
     }
 
-    if (!self->pick_ready || self->pick_generation != g_pick_generation) {
+    if (!self->pick_ready || self->pick_generation != g_pick_generation ||
+        self->pick_root_version != window_root(self)->base.pick_version) {
         pick_rebuild(self);
     }
     if (self->pick_failed) {

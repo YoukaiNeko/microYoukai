@@ -1,6 +1,6 @@
 # microYoukai demo
 
-> Version: alpha4.0
+> Version: alpha4.1
 > Status: alpha
 
 This subproject is a normal consumer of the engine. It does **not** compile the
@@ -61,6 +61,7 @@ control in the engine:
 - one shared `my_camera` + full-screen `my_camera_view`;
 - screen-space UI roots for menu, HUD and pause, shown/hidden by scene
   lifecycle;
+- `my_audio`: an in-memory generated WAV click on scene transitions;
 - `--autotest` / `--selftest`.
 
 The former world-space button, slider and settings-menu showcase has been
@@ -102,4 +103,8 @@ It covers version consistency, scene lifecycle idempotence, invalid push/pop,
 deferred replacement, pause/resume callbacks, modal update freeze and input
 barrier, additive concurrent updates, top-down input order, event consumption,
 ESC/F3 input, UI-driven scene transitions, camera follow, full-stack
-replacement, 16-cycle stack stress, and shutdown cleanup.
+replacement, 16-cycle stack stress, audio resources/channels/music, and shutdown
+cleanup.
+
+The audio checks run with `SDL_AUDIODRIVER=dummy` unless the caller already set
+a driver, so they work on machines without an audio device.

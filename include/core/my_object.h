@@ -62,8 +62,10 @@
  * -------------------------------------------------------------------------- */
 #define MY_OK       0
 #define MY_ENOENT   (-2)    /* 对象不存在 */
+#define MY_EIO      (-5)    /* 输入输出或设备操作失败 */
 #define MY_ENOMEM   (-12)   /* 内存不足 */
 #define MY_EBUSY    (-16)   /* 状态冲突：已挂载 / 有子节点 / 重复操作 */
+#define MY_ENODEV   (-19)   /* 设备不可用 */
 #define MY_EINVAL   (-22)   /* 参数非法 */
 
 /* R2：根对象魔法值（"MYOB"） */
@@ -154,6 +156,7 @@ struct my_object {
 
     void* private_data;             /* 每实例私有数据 */
     unsigned int flags;             /* 内部状态位，外部不要直接改 */
+    unsigned int pick_version;      /* 根节点子树拾取版本，由 setter 递增 */
 };
 
 /* ==========================================================================

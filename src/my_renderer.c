@@ -4,7 +4,7 @@
  * 只使用 OpenGL 2.0 核心功能：
  *   - GLSL 1.10（#version 110），兼容 2.0/2.1 的老驱动；
  *   - 顶点用客户端数组 + glVertexAttribPointer（不要求 VBO/VAO）；
- *   - 每个对象一次 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)。
+ *   - 对象顶点在 CPU 侧变换到世界空间，按连续纹理段合批。
  * =========================================================================== */
 #include "core/my_renderer.h"
 
@@ -39,7 +39,6 @@ typedef struct my_gl2 {
     PFNGLUSEPROGRAMPROC               UseProgram;
     PFNGLGETUNIFORMLOCATIONPROC       GetUniformLocation;
     PFNGLUNIFORM1IPROC                Uniform1i;
-    PFNGLUNIFORM4FPROC                Uniform4f;
     PFNGLUNIFORMMATRIX4FVPROC         UniformMatrix4fv;
     PFNGLBINDATTRIBLOCATIONPROC       BindAttribLocation;
     PFNGLVERTEXATTRIBPOINTERPROC      VertexAttribPointer;
@@ -54,7 +53,21 @@ typedef struct my_draw_item {
     int seq;
 } my_draw_item;
 
+/* 批处理顶点：位置已经变换到世界空间，颜色逐顶点上传。 */
+typedef struct my_batch_vertex {
+    float x;
+    float y;
+    float u;
+    float v;
+    float r;
+    float g;
+    float b;
+    float a;
+} my_batch_vertex;
+
 static int draw_subtree(my_renderer* self, my_game_obj* root, int include_self);
+static void batch_flush(my_renderer* self, GLenum mode);
+static int batch_append(my_renderer* self, my_game_obj* obj);
 
 struct my_renderer {
     my_window* window;
@@ -63,15 +76,27 @@ struct my_renderer {
     unsigned int program;
     int u_proj;
     int u_view;
-    int u_world;
     int u_tex;
-    int u_color;
 
     unsigned int white;             /* 1x1 白纹理：无纹理对象也走同一条着色器 */
 
     my_draw_item* items;
     int item_count;
     int item_capacity;
+
+    my_batch_vertex* verts;         /* 当前纹理批次的顶点 */
+    int vert_count;
+    int vert_capacity;
+    unsigned int batch_texture;     /* 0 表示批次为空 */
+
+    /* 当前相机 pass 的可见区域；UI pass 与低层直接绘制时关闭。 */
+    int cull_enabled;
+    double cull_cx;
+    double cull_cy;
+    double cull_c;
+    double cull_s;
+    double cull_half_w;
+    double cull_half_h;
 
     int objects;                    /* 本帧已画对象数 */
     int calls;                      /* 本帧 draw call 数 */
@@ -81,28 +106,30 @@ struct my_renderer {
 };
 
 /* --------------------------------------------------------------------------
- * 着色器：局部坐标（米）-> 世界 -> NDC
+ * 着色器：世界坐标 -> NDC；位置和颜色都在 CPU 侧批处理
  * -------------------------------------------------------------------------- */
 static const char* VS_SOURCE =
     "#version 110\n"
     "uniform mat4 u_proj;\n"
     "uniform mat4 u_view;\n"
-    "uniform mat4 u_world;\n"
     "attribute vec2 a_pos;\n"
     "attribute vec2 a_uv;\n"
+    "attribute vec4 a_color;\n"
     "varying vec2 v_uv;\n"
+    "varying vec4 v_color;\n"
     "void main() {\n"
-    "    gl_Position = u_proj * (u_view * (u_world * vec4(a_pos, 0.0, 1.0)));\n"
+    "    gl_Position = u_proj * (u_view * vec4(a_pos, 0.0, 1.0));\n"
     "    v_uv = a_uv;\n"
+    "    v_color = a_color;\n"
     "}\n";
 
 static const char* FS_SOURCE =
     "#version 110\n"
     "uniform sampler2D u_tex;\n"
-    "uniform vec4 u_color;\n"
     "varying vec2 v_uv;\n"
+    "varying vec4 v_color;\n"
     "void main() {\n"
-    "    gl_FragColor = texture2D(u_tex, v_uv) * u_color;\n"
+    "    gl_FragColor = texture2D(u_tex, v_uv) * v_color;\n"
     "}\n";
 
 /* --------------------------------------------------------------------------
@@ -233,7 +260,6 @@ my_renderer* my_renderer_new(my_window* window) {
     MY_GL_LOAD(UseProgram, PFNGLUSEPROGRAMPROC, "glUseProgram");
     MY_GL_LOAD(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC, "glGetUniformLocation");
     MY_GL_LOAD(Uniform1i, PFNGLUNIFORM1IPROC, "glUniform1i");
-    MY_GL_LOAD(Uniform4f, PFNGLUNIFORM4FPROC, "glUniform4f");
     MY_GL_LOAD(UniformMatrix4fv, PFNGLUNIFORMMATRIX4FVPROC, "glUniformMatrix4fv");
     MY_GL_LOAD(BindAttribLocation, PFNGLBINDATTRIBLOCATIONPROC, "glBindAttribLocation");
     MY_GL_LOAD(VertexAttribPointer, PFNGLVERTEXATTRIBPOINTERPROC, "glVertexAttribPointer");
@@ -260,6 +286,7 @@ my_renderer* my_renderer_new(my_window* window) {
     self->gl.AttachShader(self->program, fs);
     self->gl.BindAttribLocation(self->program, 0, "a_pos");
     self->gl.BindAttribLocation(self->program, 1, "a_uv");
+    self->gl.BindAttribLocation(self->program, 2, "a_color");
     self->gl.LinkProgram(self->program);
     self->gl.GetProgramiv(self->program, GL_LINK_STATUS, &ok);
     if (ok == 0) {
@@ -277,11 +304,8 @@ my_renderer* my_renderer_new(my_window* window) {
 
     self->u_proj = self->gl.GetUniformLocation(self->program, "u_proj");
     self->u_view = self->gl.GetUniformLocation(self->program, "u_view");
-    self->u_world = self->gl.GetUniformLocation(self->program, "u_world");
     self->u_tex = self->gl.GetUniformLocation(self->program, "u_tex");
-    self->u_color = self->gl.GetUniformLocation(self->program, "u_color");
-    if (self->u_proj < 0 || self->u_view < 0 || self->u_world < 0 ||
-        self->u_tex < 0 || self->u_color < 0) {
+    if (self->u_proj < 0 || self->u_view < 0 || self->u_tex < 0) {
         SDL_SetError("my_renderer: shader is missing a uniform");
         goto fail;
     }
@@ -329,6 +353,7 @@ void my_renderer_free(my_renderer* self) {
         glDeleteTextures(1, &self->white);
     }
     free(self->items);
+    free(self->verts);
     free(self);
 }
 
@@ -421,6 +446,9 @@ int my_renderer_begin(my_renderer* self, int clear) {
 
     self->objects = 0;
     self->calls = 0;
+    self->vert_count = 0;
+    self->batch_texture = 0;
+    self->cull_enabled = 0;
 
     if (clear) {
         glClearColor(0.07f, 0.08f, 0.10f, 1.0f);
@@ -433,9 +461,13 @@ void my_renderer_end(my_renderer* self) {
     if (self == NULL) {
         return;
     }
+    /* 正常路径在 draw_subtree / draw_lines 内已经 flush；这里兜底。 */
+    batch_flush(self, GL_TRIANGLES);
+    self->cull_enabled = 0;
     glDisable(GL_SCISSOR_TEST);
     self->gl.DisableVertexAttribArray(0);
     self->gl.DisableVertexAttribArray(1);
+    self->gl.DisableVertexAttribArray(2);
     self->gl.UseProgram(0);
 }
 
@@ -498,6 +530,26 @@ int my_renderer_begin_camera(my_renderer* self, my_camera* camera,
 
     upload_camera_projection(self, camera, vw, vh);
     upload_camera_view(self, camera);
+
+    {
+        my_mat2x3 camera_world;
+        double length;
+
+        my_game_obj_world_matrix(&camera->base, &camera_world);
+        length = hypot(camera_world.a, camera_world.b);
+        self->cull_cx = camera_world.e;
+        self->cull_cy = camera_world.f;
+        if (length > 1e-12) {
+            self->cull_c = camera_world.a / length;
+            self->cull_s = camera_world.b / length;
+        } else {
+            self->cull_c = 1.0;
+            self->cull_s = 0.0;
+        }
+        self->cull_half_h = camera->view_height * 0.5;
+        self->cull_half_w = self->cull_half_h * (double)vw / (double)vh;
+        self->cull_enabled = 1;
+    }
     return MY_OK;
 }
 
@@ -505,6 +557,11 @@ void my_renderer_end_camera(my_renderer* self) {
     if (self == NULL || !my_window_valid(self->window)) {
         return;
     }
+    if (self->vert_count > 0) {
+        /* 相机 pass 结束时不应有未提交的对象批次；如有则先提交。 */
+        batch_flush(self, GL_TRIANGLES);
+    }
+    self->cull_enabled = 0;
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
     upload_window_projection(self);
@@ -539,6 +596,7 @@ int my_renderer_draw_ui(my_renderer* self, my_game_obj* ui_root) {
     if (my_window_make_current(self->window) != MY_OK) {
         return -MY_EINVAL;
     }
+    self->cull_enabled = 0;
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
     upload_window_projection(self);
@@ -547,14 +605,73 @@ int my_renderer_draw_ui(my_renderer* self, my_game_obj* ui_root) {
 }
 
 /* --------------------------------------------------------------------------
- * 单个对象
+ * 批处理：顶点先变换到世界空间，按连续纹理段提交
  * -------------------------------------------------------------------------- */
-void my_renderer_draw_object(my_renderer* self, my_game_obj* obj) {
+static int batch_reserve(my_renderer* self, int extra) {
+    int needed;
+    int capacity;
+    my_batch_vertex* grown;
+
+    needed = self->vert_count + extra;
+    if (needed <= self->vert_capacity) {
+        return 1;
+    }
+    capacity = self->vert_capacity > 0 ? self->vert_capacity * 2 : 1024;
+    if (capacity < needed) {
+        capacity = needed;
+    }
+    grown = (my_batch_vertex*)realloc(
+        self->verts, (size_t)capacity * sizeof(*grown));
+    if (grown == NULL) {
+        return 0;
+    }
+    self->verts = grown;
+    self->vert_capacity = capacity;
+    return 1;
+}
+
+static void batch_flush(my_renderer* self, GLenum mode) {
+    if (self->vert_count <= 0) {
+        return;
+    }
+    glBindTexture(GL_TEXTURE_2D, self->batch_texture);
+    self->gl.EnableVertexAttribArray(0);
+    self->gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE,
+                                 (GLsizei)sizeof(my_batch_vertex),
+                                 &self->verts[0].x);
+    self->gl.EnableVertexAttribArray(1);
+    self->gl.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE,
+                                 (GLsizei)sizeof(my_batch_vertex),
+                                 &self->verts[0].u);
+    self->gl.EnableVertexAttribArray(2);
+    self->gl.VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE,
+                                 (GLsizei)sizeof(my_batch_vertex),
+                                 &self->verts[0].r);
+    glDrawArrays(mode, 0, self->vert_count);
+    self->gl.DisableVertexAttribArray(0);
+    self->gl.DisableVertexAttribArray(1);
+    self->gl.DisableVertexAttribArray(2);
+    self->calls++;
+    self->vert_count = 0;
+    self->batch_texture = 0;
+}
+
+static void batch_vertex(my_batch_vertex* v, double x, double y,
+                         double u, double vv, const my_render_props* props) {
+    v->x = (float)x;
+    v->y = (float)y;
+    v->u = (float)u;
+    v->v = (float)vv;
+    v->r = (float)props->r;
+    v->g = (float)props->g;
+    v->b = (float)props->b;
+    v->a = (float)props->a;
+}
+
+static int batch_append(my_renderer* self, my_game_obj* obj) {
     my_mat2x3 world;
     my_render_props* props;
-    float transform[16];
-    float position[8];
-    float uv[8];
+    my_batch_vertex* v;
     double x0;
     double x1;
     double y0;
@@ -563,35 +680,38 @@ void my_renderer_draw_object(my_renderer* self, my_game_obj* obj) {
     double u1;
     double v0;
     double v1;
+    double p[4][2];
     unsigned int texture;
 
     if (self == NULL || !my_game_obj_valid(obj)) {
-        return;
+        return 0;
     }
-    if (obj->visible == 0) {
-        return;
+    if (obj->visible == 0 || obj->width <= 0.0 || obj->height <= 0.0) {
+        return 0;
     }
-    if (obj->width <= 0.0 || obj->height <= 0.0) {
-        return;
-    }
-
     props = &obj->render;
     if (props->a <= 0.0) {
-        return;
+        return 0;
+    }
+
+    texture = self->white;
+    if (props->texture != NULL) {
+        unsigned int id = my_texture_id(props->texture);
+        if (id != 0) {
+            texture = id;
+        }
+    }
+    if (self->vert_count > 0 && self->batch_texture != texture) {
+        batch_flush(self, GL_TRIANGLES);
+    }
+    if (!batch_reserve(self, 6)) {
+        return 0;
     }
 
     x0 = -obj->anchor_x * obj->width;
     y0 = -obj->anchor_y * obj->height;
     x1 = x0 + obj->width;
     y1 = y0 + obj->height;
-
-    /* 三角带顺序必须是 左下 -> 右下 -> 左上 -> 右上：
-     * 两个三角形 (BL,BR,TL) 和 (BR,TL,TR) 沿对角线 BR-TL 拼成矩形。
-     * 若写成 BL,BR,TR,TL，第二个顶点会落在同一侧，三角形重叠且中间留洞。 */
-    position[0] = (float)x0; position[1] = (float)y0;   /* 左下 (v0) */
-    position[2] = (float)x1; position[3] = (float)y0;   /* 右下 (v1) */
-    position[4] = (float)x0; position[5] = (float)y1;   /* 左上 (v2) */
-    position[6] = (float)x1; position[7] = (float)y1;   /* 右上 (v3) */
 
     u0 = props->u0;
     u1 = props->u1;
@@ -608,44 +728,37 @@ void my_renderer_draw_object(my_renderer* self, my_game_obj* obj) {
         v1 = tmp;
     }
 
-    uv[0] = (float)u0; uv[1] = (float)v0;   /* 左下 */
-    uv[2] = (float)u1; uv[3] = (float)v0;   /* 右下 */
-    uv[4] = (float)u0; uv[5] = (float)v1;   /* 左上 */
-    uv[6] = (float)u1; uv[7] = (float)v1;   /* 右上 */
-
-    texture = self->white;
-    if (props->texture != NULL) {
-        unsigned int id = my_texture_id(props->texture);
-        if (id != 0) {
-            texture = id;
-        }
-    }
-    glBindTexture(GL_TEXTURE_2D, texture);
-
     my_game_obj_world_matrix(obj, &world);
-    memset(transform, 0, sizeof(transform));
-    transform[0] = (float)world.a;
-    transform[1] = (float)world.b;
-    transform[4] = (float)world.c;
-    transform[5] = (float)world.d;
-    transform[10] = 1.0f;
-    transform[12] = (float)world.e;
-    transform[13] = (float)world.f;
-    transform[15] = 1.0f;
-    self->gl.UniformMatrix4fv(self->u_world, 1, GL_FALSE, transform);
-    self->gl.Uniform4f(self->u_color, (float)props->r, (float)props->g,
-                       (float)props->b, (float)props->a);
+    p[0][0] = world.a * x0 + world.c * y0 + world.e;
+    p[0][1] = world.b * x0 + world.d * y0 + world.f;
+    p[1][0] = world.a * x1 + world.c * y0 + world.e;
+    p[1][1] = world.b * x1 + world.d * y0 + world.f;
+    p[2][0] = world.a * x0 + world.c * y1 + world.e;
+    p[2][1] = world.b * x0 + world.d * y1 + world.f;
+    p[3][0] = world.a * x1 + world.c * y1 + world.e;
+    p[3][1] = world.b * x1 + world.d * y1 + world.f;
 
-    self->gl.EnableVertexAttribArray(0);
-    self->gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, position);
-    self->gl.EnableVertexAttribArray(1);
-    self->gl.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uv);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    self->gl.DisableVertexAttribArray(0);
-    self->gl.DisableVertexAttribArray(1);
-
+    v = &self->verts[self->vert_count];
+    batch_vertex(&v[0], p[0][0], p[0][1], u0, v0, props);
+    batch_vertex(&v[1], p[1][0], p[1][1], u1, v0, props);
+    batch_vertex(&v[2], p[2][0], p[2][1], u0, v1, props);
+    batch_vertex(&v[3], p[1][0], p[1][1], u1, v0, props);
+    batch_vertex(&v[4], p[2][0], p[2][1], u0, v1, props);
+    batch_vertex(&v[5], p[3][0], p[3][1], u1, v1, props);
+    self->vert_count += 6;
+    self->batch_texture = texture;
     self->objects++;
-    self->calls++;
+    return 1;
+}
+
+void my_renderer_draw_object(my_renderer* self, my_game_obj* obj) {
+    if (self == NULL || !my_game_obj_valid(obj)) {
+        return;
+    }
+    batch_flush(self, GL_TRIANGLES);
+    if (batch_append(self, obj)) {
+        batch_flush(self, GL_TRIANGLES);
+    }
 }
 
 /* --------------------------------------------------------------------------
@@ -653,27 +766,29 @@ void my_renderer_draw_object(my_renderer* self, my_game_obj* obj) {
  * -------------------------------------------------------------------------- */
 void my_renderer_draw_lines(my_renderer* self, const double* points, int count,
                             double r, double g, double b, double a) {
-    static const float identity[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f
-    };
+    int i;
 
     if (self == NULL || points == NULL || count < 2) {
         return;
     }
-
-    glBindTexture(GL_TEXTURE_2D, self->white);
-    self->gl.UniformMatrix4fv(self->u_world, 1, GL_FALSE, identity);
-    self->gl.Uniform4f(self->u_color, (float)r, (float)g, (float)b, (float)a);
-
-    self->gl.EnableVertexAttribArray(0);
-    self->gl.VertexAttribPointer(0, 2, GL_DOUBLE, GL_FALSE, 0, points);
-    glDrawArrays(GL_LINES, 0, count);
-    self->gl.DisableVertexAttribArray(0);
-
-    self->calls++;
+    batch_flush(self, GL_TRIANGLES);
+    if (!batch_reserve(self, count)) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        my_batch_vertex* v = &self->verts[self->vert_count + i];
+        v->x = (float)points[i * 2];
+        v->y = (float)points[i * 2 + 1];
+        v->u = 0.0f;
+        v->v = 0.0f;
+        v->r = (float)r;
+        v->g = (float)g;
+        v->b = (float)b;
+        v->a = (float)a;
+    }
+    self->vert_count += count;
+    self->batch_texture = self->white;
+    batch_flush(self, GL_LINES);
 }
 
 /* --------------------------------------------------------------------------
@@ -695,9 +810,61 @@ static int push_item(my_renderer* self, my_game_obj* obj) {
     }
 
     self->items[self->item_count].obj = obj;
-    self->items[self->item_count].z = my_game_obj_world_z(obj);
+    self->items[self->item_count].z = obj->world_z;
     self->items[self->item_count].seq = self->item_count;
     self->item_count++;
+    return 1;
+}
+
+static int object_in_view(my_renderer* self, my_game_obj* obj,
+                          const my_mat2x3* world) {
+    double lx;
+    double ly;
+    double wx;
+    double wy;
+    double dx;
+    double dy;
+    double vx;
+    double vy;
+    double sx2;
+    double sy2;
+    double scale2;
+    double radius2;
+    double ex;
+    double ey;
+
+    if (!self->cull_enabled) {
+        return 1;
+    }
+    if (obj->visible == 0 || obj->width <= 0.0 || obj->height <= 0.0 ||
+        obj->render.a <= 0.0) {
+        return 0;
+    }
+
+    lx = obj->width * (0.5 - obj->anchor_x);
+    ly = obj->height * (0.5 - obj->anchor_y);
+    wx = world->a * lx + world->c * ly + world->e;
+    wy = world->b * lx + world->d * ly + world->f;
+
+    dx = wx - self->cull_cx;
+    dy = wy - self->cull_cy;
+    vx = self->cull_c * dx + self->cull_s * dy;
+    vy = -self->cull_s * dx + self->cull_c * dy;
+
+    /* 用平方半径比较，避免每个对象调用 sqrt/hypot。 */
+    sx2 = world->a * world->a + world->b * world->b;
+    sy2 = world->c * world->c + world->d * world->d;
+    scale2 = sx2 > sy2 ? sx2 : sy2;
+    radius2 = 0.25 * (obj->width * obj->width +
+                      obj->height * obj->height) * scale2;
+    ex = fabs(vx) - self->cull_half_w;
+    if (ex > 0.0 && ex * ex > radius2) {
+        return 0;
+    }
+    ey = fabs(vy) - self->cull_half_h;
+    if (ey > 0.0 && ey * ey > radius2) {
+        return 0;
+    }
     return 1;
 }
 
@@ -712,8 +879,13 @@ static int collect(my_renderer* self, my_game_obj* obj, int include_self) {
     }
 
     if (include_self != 0) {
-        if (!push_item(self, obj)) {
-            return -MY_ENOMEM;
+        my_mat2x3 world;
+
+        my_game_obj_world_matrix(obj, &world);
+        if (object_in_view(self, obj, &world)) {
+            if (!push_item(self, obj)) {
+                return -MY_ENOMEM;
+            }
         }
     }
 
@@ -748,6 +920,7 @@ static int draw_subtree(my_renderer* self, my_game_obj* root, int include_self) 
     int count;
     int i;
     int ret;
+    int drawn = 0;
 
     if (self == NULL) {
         return -MY_EINVAL;
@@ -764,9 +937,14 @@ static int draw_subtree(my_renderer* self, my_game_obj* root, int include_self) 
         qsort(self->items, (size_t)count, sizeof(self->items[0]), compare_items);
     }
     for (i = 0; i < count; i++) {
-        my_renderer_draw_object(self, self->items[i].obj);
+        if (!batch_append(self, self->items[i].obj)) {
+            batch_flush(self, GL_TRIANGLES);
+            return -MY_ENOMEM;
+        }
+        drawn++;
     }
-    return count;
+    batch_flush(self, GL_TRIANGLES);
+    return drawn;
 }
 
 int my_renderer_draw_tree(my_renderer* self, my_game_obj* root) {

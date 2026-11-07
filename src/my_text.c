@@ -210,6 +210,9 @@ void my_text_set_ppm(my_text* self, double ppm) {
     if (!my_text_valid(self) || ppm <= 0.0) {
         return;
     }
+    if (self->ppm == ppm) {
+        return;
+    }
     self->ppm = ppm;
     text_update_size(self);
 }

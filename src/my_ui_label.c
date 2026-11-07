@@ -5,7 +5,11 @@
 
 #include "core/my_window.h"
 
+#include <math.h>
 #include <stdlib.h>
+
+/* 布局换算的容差；避免每帧重复 set_anchor 导致拾取缓存失效。 */
+#define MY_UI_LABEL_EPSILON 1e-9
 
 static void label_sync(my_ui_widget* self) {
     my_ui_label* label = MY_CONTAINER_OF(self, my_ui_label, base);
@@ -28,8 +32,12 @@ static void label_sync(my_ui_widget* self) {
         return;
     }
     my_text_set_ppm(label->text, ppm);
-    my_game_obj_set_anchor(&label->text->base, 0.0, 1.0);
-    if (label->text->base.x != 0.0 || label->text->base.y != 0.0) {
+    if (fabs(label->text->base.anchor_x) > MY_UI_LABEL_EPSILON ||
+        fabs(label->text->base.anchor_y - 1.0) > MY_UI_LABEL_EPSILON) {
+        my_game_obj_set_anchor(&label->text->base, 0.0, 1.0);
+    }
+    if (fabs(label->text->base.x) > MY_UI_LABEL_EPSILON ||
+        fabs(label->text->base.y) > MY_UI_LABEL_EPSILON) {
         my_game_obj_set_position(&label->text->base, 0.0, 0.0);
     }
 }

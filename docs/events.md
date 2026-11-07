@@ -1,6 +1,6 @@
 # 事件与输入
 
-> Version: alpha4.0
+> Version: alpha4.1
 > Status: alpha
 
 本文对应以下模块：
@@ -204,20 +204,20 @@ int hit  = my_input_pressed(in, "jump");
 
 ## 6. 拾取缓存
 
-`my_dispatcher_pick()` 不再每次指针事件都重新收集/排序。派发器按一个全局
-“场景版本”缓存排好序的可命中对象列表：
+`my_dispatcher_pick()` 不再每次指针事件都重新收集/排序。派发器按**根子树
+版本**缓存排好序的可命中对象列表：
 
 - 指针移动事件直接复用缓存，从后往前做矩形命中；
-- 以下操作会让版本 +1，下一次拾取时重建：
+- 纯位置/旋转/缩放变化复用缓存，因为命中测试读取实时 transform；
+- 以下操作会让根子树版本 +1，下一次拾取时重建：
   - `my_object_add_child` / `my_object_del_child` / 对象销毁；
-  - `my_game_obj_mark_dirty`（位置、z、旋转、缩放）；
-  - `my_game_obj_set_size` / `set_anchor` / `set_visible` / `set_color` /
-    `set_alpha`；
-  - `ops->init` 执行、窗口 resize。
+  - `my_game_obj_set_z`（排序变化）；
+  - `my_game_obj_set_size` / `set_anchor` / `set_visible` / `set_pickable`；
+  - `ops->init` 执行、窗口 resize 导致的 UI 尺寸变化。
 - `my_dispatcher_pick_rebuilds()` 返回重建次数，可用于性能观察。
 
-**必须使用 setter 修改对象**。直接写 `obj->x = ...`、`obj->visible = ...`
-不会触发失效，缓存可能还按旧几何判断。
+**必须使用 setter 修改对象**。直接写 `obj->x = ...` 不会更新 world transform，
+命中测试可能仍按旧位置判断。
 
 命中测试与渲染共用规则：收集可见对象、按 `world_z` 排序、从最上层往下用
 `my_game_obj_contains()` 判断（逆变换 + 锚点矩形）。透明像素不做逐像素测试。
@@ -281,11 +281,12 @@ test\demo\bin\Debug\microYoukai.exe --autotest
 - 捕获阶段只对捕获监听器开放，`ops->event` 不参与捕获；没有
   `stopImmediatePropagation` 之类更细的控制。
 - 命中测试按矩形，不做逐像素 alpha。
-- 拾取缓存按场景版本整体重建，单个对象移动会让整张表失效。
+- 拾取缓存按根子树版本局部失效，位置/旋转/缩放变化不会重建；z、可见性、
+  可拾取性和树结构变化仍会重建整棵根子树。
 - 文本输入控件/IME 未实现；`MY_EV_TEXT` 已经翻译并派发，需要自己
   `SDL_StartTextInput()`。
 - 手柄没有震动/触摸板/陀螺仪，也不加载自定义映射数据库。
-- 每个对象一次 draw call；对象很多时需要合批或更细的拾取缓存。
+- 渲染按连续纹理段合批并做相机裁剪；多纹理交错时批次会增加。
 - 像素 UI 只有绝对矩形 + 锚点，没有布局容器、滚动或键盘焦点导航。
 - 相机区域用 `glViewport + scissor` 直接画，不做 FBO 后处理；相机区域
   不能单独旋转/模糊/做圆角，也不能把 UI 夹在相机区域内部（UI 永远在其上）。

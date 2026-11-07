@@ -107,6 +107,7 @@ int my_object_init(my_object* self, const my_object_ops* ops, const char* name) 
     self->parent       = NULL;
     self->private_data = NULL;
     self->flags        = 0;
+    self->pick_version = 0;
 
     my_list_init(&self->children);
     my_list_init(&self->sibling);
@@ -246,11 +247,13 @@ int my_object_add_child(my_object* parent, my_object* child) {
         child->parent = NULL;
         return ret;
     }
-    my_event_pick_invalidate();
+    my_event_pick_invalidate_obj(parent);
     return MY_OK;
 }
 
 int my_object_del_child(my_object* child) {
+    my_object* parent;
+
     if (!my_object_valid(child)) {
         return MY_EINVAL;
     }
@@ -258,10 +261,12 @@ int my_object_del_child(my_object* child) {
         return MY_EINVAL;
     }
 
+    parent = child->parent;
     my_list_del(&child->sibling);
     child->parent = NULL;
 
-    my_event_pick_invalidate();
+    my_event_pick_invalidate_obj(parent);
+    my_event_pick_invalidate_obj(child);
     my_object_put(child);                 /* R8：树持有的那一个引用在这里放掉 */
     return MY_OK;
 }
@@ -287,7 +292,7 @@ int my_object_activate(my_object* self) {
         return ret;
     }
     /* init 可能改了尺寸/可见性，拾取缓存不能继续用 */
-    my_event_pick_invalidate();
+    my_event_pick_invalidate_obj(self);
     return MY_OK;
 }
 

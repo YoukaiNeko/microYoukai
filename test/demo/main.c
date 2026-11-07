@@ -7,14 +7,14 @@
  *   - 暂停菜单（MODAL：暂停下层更新与输入，继续渲染下层）
  *   - 调试层（ADDITIVE：与游戏世界并行更新、渲染与接收事件）
  *
- * UI 使用屏幕空间，与世界树分离。场景 enter/leave 回调负责显示或隐藏各自
- * 的 UI。
+ * UI 使用屏幕空间，与世界树分离。场景 enter/leave 回调负责显示或隐藏
+ * 各自的 UI。
  *
  * 用法：
  *   microYoukai.exe                 持续运行；开始菜单按 ESC 退出
  *   microYoukai.exe --frames 300    运行指定帧数后退出
  *   microYoukai.exe --shot out.png  第二帧保存为 PNG
- *   microYoukai.exe --autotest      场景与合成事件自动测试
+ *   microYoukai.exe --autotest      场景、合成事件与音频自动测试
  *   microYoukai.exe --selftest      SDL、图像、字体与音频加载自检
  *
  * Release 版本使用 -mwindows 链接，不提供控制台输出；调试输出请使用 Debug
@@ -346,6 +346,7 @@ struct demo_app {
     my_font* font_big;
     my_listener* resize_listener;
     my_listener* escape_listener;
+    my_sound* click;
 
     /* 屏幕空间 UI 根：primary 里的 camera_view 始终可见 */
     my_ui* menu_ui;
@@ -400,6 +401,118 @@ static void demo_resume_game(demo_app* app);
 static void demo_return_to_menu(demo_app* app);
 static void demo_quit_game(demo_app* app);
 static void demo_toggle_debug(demo_app* app);
+
+/* --------------------------------------------------------------------------
+ * 运行时合成音效
+ *
+ * demo 不依赖外部音频文件：在内存中生成 16 位立体声 WAV，用于按钮音效与
+ * 自动测试。资源通过 SDL_RWops 交给 my_audio，不写入磁盘。
+ * -------------------------------------------------------------------------- */
+static void demo_wav_u16(unsigned char* p, unsigned int value) {
+    p[0] = (unsigned char)(value & 0xFFu);
+    p[1] = (unsigned char)((value >> 8) & 0xFFu);
+}
+
+static void demo_wav_u32(unsigned char* p, unsigned int value) {
+    p[0] = (unsigned char)(value & 0xFFu);
+    p[1] = (unsigned char)((value >> 8) & 0xFFu);
+    p[2] = (unsigned char)((value >> 16) & 0xFFu);
+    p[3] = (unsigned char)((value >> 24) & 0xFFu);
+}
+
+static int demo_wav_build(unsigned char* data, int capacity, double seconds,
+                          double frequency) {
+    const int rate = 44100;
+    const int channels = 2;
+    const int bytes_per_sample = 2;
+    const double two_pi = 6.28318530717958647692;
+    int frames;
+    int data_size;
+    int total;
+    int i;
+    int pos;
+
+    if (data == NULL || capacity <= 0 || seconds <= 0.0 || frequency <= 0.0) {
+        return 0;
+    }
+    frames = (int)(seconds * (double)rate);
+    data_size = frames * channels * bytes_per_sample;
+    total = 44 + data_size;
+    if (total > capacity) {
+        return 0;
+    }
+
+    memcpy(data, "RIFF", 4);
+    demo_wav_u32(data + 4, (unsigned int)(total - 8));
+    memcpy(data + 8, "WAVE", 4);
+    memcpy(data + 12, "fmt ", 4);
+    demo_wav_u32(data + 16, 16);
+    demo_wav_u16(data + 20, 1);                 /* PCM */
+    demo_wav_u16(data + 22, (unsigned int)channels);
+    demo_wav_u32(data + 24, (unsigned int)rate);
+    demo_wav_u32(data + 28, (unsigned int)(rate * channels * bytes_per_sample));
+    demo_wav_u16(data + 32, (unsigned int)(channels * bytes_per_sample));
+    demo_wav_u16(data + 34, 16);
+    memcpy(data + 36, "data", 4);
+    demo_wav_u32(data + 40, (unsigned int)data_size);
+
+    pos = 44;
+    for (i = 0; i < frames; i++) {
+        double t = (double)i / (double)rate;
+        double envelope = 1.0;
+        double sample;
+        unsigned int value;
+
+        if (t < 0.004) {
+            envelope = t / 0.004;
+        }
+        if (t > seconds - 0.030) {
+            envelope = (seconds - t) / 0.030;
+        }
+        if (envelope < 0.0) {
+            envelope = 0.0;
+        }
+        sample = sin(two_pi * frequency * t) * 0.22 * envelope;
+        value = (unsigned int)(unsigned short)(short)(sample * 32767.0);
+
+        data[pos++] = (unsigned char)(value & 0xFFu);
+        data[pos++] = (unsigned char)((value >> 8) & 0xFFu);
+        data[pos++] = (unsigned char)(value & 0xFFu);
+        data[pos++] = (unsigned char)((value >> 8) & 0xFFu);
+    }
+    return total;
+}
+
+static my_sound* demo_load_click(my_audio* audio) {
+    static unsigned char wav[65536];
+    SDL_RWops* rw;
+    int bytes;
+
+    if (!my_audio_available(audio)) {
+        return NULL;
+    }
+    bytes = demo_wav_build(wav, (int)sizeof(wav), 0.18, 880.0);
+    if (bytes <= 0) {
+        return NULL;
+    }
+    rw = SDL_RWFromConstMem(wav, bytes);
+    if (rw == NULL) {
+        return NULL;
+    }
+    return my_audio_load_sound_rw(audio, rw, 1);
+}
+
+static void demo_play_click(demo_app* app) {
+    my_audio* audio;
+
+    if (app == NULL) {
+        return;
+    }
+    audio = my_game_audio(app->game);
+    if (app->click != NULL) {
+        (void)my_audio_play(audio, app->click, 0, 0.35f);
+    }
+}
 
 /* --------------------------------------------------------------------------
  * UI 工具
@@ -541,7 +654,7 @@ static int on_pause_quit(my_object* self, my_event* ev, void* userdata) {
 }
 
 /* --------------------------------------------------------------------------
- * UI 构造
+ * UI 构建
  * -------------------------------------------------------------------------- */
 static my_ui_button* demo_make_button(my_ui* ui, double x, double y,
                                       double w, double h, my_font* font,
@@ -818,7 +931,7 @@ static int demo_make_menu(demo_app* app, my_scene* scene) {
 
 /* 在窗口层消费 ESC。窗口内建的 ESC=关闭监听器优先级为 -1000，会在场景
  * update 之前将窗口标记为关闭。此处以更高优先级消费 ESC，实际语义由当前
- * 场景的 update 决定（菜单退出、世界暂停或暂停恢复）。输入通知链在事件
+ * 场景 update 决定（菜单退出、世界暂停或暂停恢复）。输入通知链在事件
  * 派发之前执行，因此 my_input_pressed("pause") 仍然有效。 */
 static int demo_escape_gate(my_object* self, my_event* ev, void* userdata) {
     (void)self;
@@ -1231,7 +1344,9 @@ static void demo_start_game(demo_app* app) {
             app->coins[i] = NULL;
         }
         my_scene_destroy(play);
+        return;
     }
+    demo_play_click(app);
 }
 
 static void demo_pause_game(demo_app* app) {
@@ -1248,7 +1363,9 @@ static void demo_pause_game(demo_app* app) {
     if (my_game_push_scene(app->game, pause, MY_SCENE_MODE_MODAL) != MY_OK) {
         app->pause_scene = NULL;
         my_scene_destroy(pause);
+        return;
     }
+    demo_play_click(app);
 }
 
 static void demo_resume_game(demo_app* app) {
@@ -1257,6 +1374,7 @@ static void demo_resume_game(demo_app* app) {
     }
     if (my_game_pop_scene(app->game) == MY_OK) {
         app->pause_scene = NULL;
+        demo_play_click(app);
     }
 }
 
@@ -1278,7 +1396,9 @@ static void demo_return_to_menu(demo_app* app) {
     if (my_game_replace_scene(app->game, menu) != MY_OK) {
         app->menu_scene = NULL;
         my_scene_destroy(menu);
+        return;
     }
+    demo_play_click(app);
 }
 
 static void demo_toggle_debug(demo_app* app) {
@@ -1291,6 +1411,7 @@ static void demo_toggle_debug(demo_app* app) {
     if (app->debug_scene != NULL) {
         if (my_game_pop_scene(app->game) == MY_OK) {
             app->debug_scene = NULL;
+            demo_play_click(app);
         }
         return;
     }
@@ -1318,7 +1439,9 @@ static void demo_toggle_debug(demo_app* app) {
     if (my_game_push_scene(app->game, debug, MY_SCENE_MODE_ADDITIVE) != MY_OK) {
         app->debug_scene = NULL;
         my_scene_destroy(debug);
+        return;
     }
+    demo_play_click(app);
 }
 
 static void demo_quit_game(demo_app* app) {
@@ -1395,6 +1518,8 @@ static void demo_free(demo_app* app) {
     my_camera_clear_follow(app->camera);
     my_font_put(app->font);
     my_font_put(app->font_big);
+    my_sound_put(app->click);
+    app->click = NULL;
     my_game_free(app->game);
     free(app);
 }
@@ -1421,6 +1546,7 @@ static demo_app* demo_create(void) {
     app->camera = my_game_camera(app->game);
     app->view = my_game_view(app->game);
     app->show_grid = 1;
+    app->click = demo_load_click(my_game_audio(app->game));
 
     font_path = find_font_path();
     if (font_path != NULL) {
@@ -1502,6 +1628,19 @@ static int run_demo(int frames, const char* shot_path) {
     printf("  MSAA   : %d samples, vsync %s\n",
            my_window_msaa_samples(app->window),
            my_window_vsync(app->window) ? "on" : "off");
+    {
+        my_audio* audio = my_game_audio(app->game);
+
+        if (my_audio_available(audio)) {
+            printf("  audio  : %d Hz, %d ch, %d voices, decoders %#x\n",
+                   my_audio_frequency(audio), my_audio_channels(audio),
+                   my_audio_channel_count(audio),
+                   my_audio_decoder_flags(audio));
+        } else {
+            printf("  audio  : silent fallback (%s)\n",
+                   my_audio_error(audio));
+        }
+    }
     printf("  scene  : start menu (root); Start replaces it with the world\n");
     printf("--- controls ---\n");
     printf("  Enter / Start Game       : enter the world scene\n");
@@ -1534,13 +1673,13 @@ static int run_demo(int frames, const char* shot_path) {
 /* ==========================================================================
  * 三、自动测试
  *
- * 覆盖：
+ * 覆盖范围：
  *   - 场景生命周期（enter/update/pause/resume/leave、幂等）
  *   - 根场景替换、延迟生效、栈顶/栈底/数量查询
  *   - modal：暂停下层 update、输入屏障、下层仍渲染
  *   - additive：并行 update、输入自上而下、消费后停止
- *   - 替换整个栈（modal 上的 Main Menu）
- *   - UI 按钮与场景切换联动、相机跟随、截图
+ *   - 替换整个栈（modal 上的 Main Menu）、UI 按钮与场景切换联动
+ *   - 相机跟随与截图
  * ========================================================================== */
 static int auto_fail = 0;
 
@@ -1743,6 +1882,8 @@ static int run_autotest(void) {
     double x0;
     int ok = 1;
 
+    /* 自动测试使用 dummy 音频驱动；若调用者显式设置了 SDL_AUDIODRIVER，则尊重该设置。 */
+    SDL_setenv("SDL_AUDIODRIVER", "dummy", 0);
     app = demo_create();
     if (app == NULL) {
         printf("[autotest] initialization failed: %s\n", SDL_GetError());
@@ -1992,7 +2133,7 @@ static int run_autotest(void) {
                my_scene_update_count(root) == updates + 1,
                "root updates again after resume");
 
-    /* ---- ESC 在 UI 焦点下仍然有效（窗口 ESC 闸门，而不是只在 camera view） ---- */
+    /* ---- ESC 在 UI 焦点下仍然有效（窗口 ESC 闸门，而不是只用 camera view） ---- */
     auto_check(click_ui_button(window, app->hud_pause) == 0 &&
                my_game_apply_scene_changes(game) == MY_OK &&
                my_game_scene_count(game) == 2,
@@ -2287,6 +2428,229 @@ static int run_autotest(void) {
                app->pause_scene != NULL &&
                my_game_scene_count(game) == 2,
                "modal active for shutdown cleanup");
+
+    /* ---- 音频子系统：设备、资源、通道、音乐与降级 ---- */
+    {
+        my_audio* audio = my_game_audio(game);
+        unsigned char wav[65536];
+        int wav_bytes;
+        SDL_RWops* rw;
+        my_sound* sound;
+        int channel;
+        int fade_channel;
+
+        auto_check(my_audio_valid(audio),
+                   "my_game owns a valid audio subsystem");
+        auto_check(my_audio_new(NULL) == NULL,
+                   "audio subsystem enforces its singleton");
+
+        if (my_audio_available(audio)) {
+            auto_check(app->click != NULL,
+                       "demo click sound loaded");
+            auto_check(my_audio_frequency(audio) > 0 &&
+                       my_audio_channels(audio) >= 1,
+                       "audio device reports a valid format");
+            auto_check(my_audio_channel_count(audio) >= 8,
+                       "audio subsystem allocates mixer channels");
+            auto_check((my_audio_decoder_flags(audio) & MIX_INIT_OGG) != 0,
+                       "OGG decoder is available");
+
+            my_audio_set_master_volume(audio, 0.5f);
+            my_audio_set_bus_volume(audio, MY_AUDIO_BUS_SFX, 0.5f);
+            auto_check(fabsf(my_audio_master_volume(audio) - 0.5f) < 1e-6f &&
+                       fabsf(my_audio_bus_volume(audio, MY_AUDIO_BUS_SFX) -
+                             0.5f) < 1e-6f,
+                       "audio bus volumes can be set and queried");
+            my_audio_set_master_volume(audio, 1.0f);
+            my_audio_set_bus_volume(audio, MY_AUDIO_BUS_SFX, 1.0f);
+
+            wav_bytes = demo_wav_build(wav, (int)sizeof(wav), 0.30, 660.0);
+            auto_check(wav_bytes > 0, "in-memory WAV is generated");
+            rw = wav_bytes > 0
+                     ? SDL_RWFromConstMem(wav, wav_bytes)
+                     : NULL;
+            sound = rw != NULL
+                        ? my_audio_load_sound_rw(audio, rw, 1)
+                        : NULL;
+            auto_check(sound != NULL && my_sound_valid(sound) &&
+                       my_sound_duration(sound) > 0.2,
+                       "sound loads from RWops with duration");
+
+            if (sound != NULL) {
+                auto_check(my_audio_play_bus(audio, sound,
+                                             MY_AUDIO_BUS_MASTER, 0, 1.0f) ==
+                           MY_EINVAL,
+                           "master bus cannot be a playback target");
+                fade_channel = my_audio_play_fade(audio, sound, 0, 0.5f, 25);
+                auto_check(fade_channel >= 0, "sound fade-in starts");
+                if (fade_channel >= 0) {
+                    auto_check(my_audio_stop(audio, fade_channel, 0) == MY_OK,
+                               "fade-in channel can stop");
+                }
+                my_audio_update(audio);
+
+                channel = my_audio_play(audio, sound, 0, 0.5f);
+                auto_check(channel >= 0, "sound starts on a free channel");
+                my_sound_put(sound); /* 音频子系统保留播放期间的引用 */
+
+                if (channel >= 0) {
+                    auto_check(my_audio_channel_playing(audio, channel),
+                               "channel reports playing");
+                    auto_check(my_audio_channel_bus(audio, channel) ==
+                               MY_AUDIO_BUS_SFX,
+                               "default sound uses the SFX bus");
+                    auto_check(my_audio_set_channel_volume(audio, channel,
+                                                           0.25f) == MY_OK,
+                               "channel volume can change while playing");
+                    auto_check(fabsf(my_audio_channel_volume(audio, channel) -
+                                     0.25f) < 1e-6f,
+                               "channel volume is stored");
+                    my_audio_pause(audio, channel);
+                    auto_check(my_audio_channel_paused(audio, channel),
+                               "channel can pause");
+                    my_audio_resume(audio, channel);
+                    auto_check(!my_audio_channel_paused(audio, channel),
+                               "channel can resume");
+                    auto_check(my_audio_stop(audio, channel, 0) == MY_OK,
+                               "channel can stop");
+                    my_audio_update(audio);
+                    auto_check(!my_audio_channel_playing(audio, channel),
+                               "stopped channel is reclaimed");
+                }
+            }
+
+            auto_check(my_audio_load_sound(audio,
+                                           "obj/no-such-audio.wav") == NULL &&
+                       my_audio_error(audio)[0] != '\0',
+                       "missing sound reports an error");
+
+            {
+                unsigned char* music_wav =
+                    (unsigned char*)malloc(200000);
+                int music_bytes = music_wav != NULL
+                                      ? demo_wav_build(music_wav, 200000,
+                                                       1.0, 440.0)
+                                      : 0;
+                SDL_RWops* music_rw =
+                    music_bytes > 0
+                        ? SDL_RWFromConstMem(music_wav, music_bytes)
+                        : NULL;
+                my_music* music =
+                    music_rw != NULL
+                        ? my_audio_load_music_rw(audio, music_rw, 1)
+                        : NULL;
+
+                auto_check(music != NULL && my_music_valid(music),
+                           "music loads from RWops");
+                if (music != NULL) {
+                    auto_check(my_audio_play_music(audio, music, 0, 25) ==
+                               MY_OK,
+                               "music starts with fade-in");
+                    my_music_put(music); /* 播放期间由音频子系统持有 */
+                    auto_check(my_audio_music_playing(audio),
+                               "music reports playing");
+                    auto_check(my_audio_current_music(audio) != NULL,
+                               "current music is queryable");
+                    my_audio_pause_music(audio);
+                    auto_check(my_audio_music_paused(audio),
+                               "music can pause");
+                    my_audio_resume_music(audio);
+                    auto_check(!my_audio_music_paused(audio),
+                               "music can resume");
+                    my_audio_stop_music(audio, 0);
+                    my_audio_update(audio);
+                    auto_check(!my_audio_music_playing(audio) &&
+                               my_audio_current_music(audio) == NULL,
+                               "music stop releases the stream");
+                }
+                free(music_wav);
+            }
+        } else {
+            auto_check(strlen(my_audio_error(audio)) > 0,
+                       "silent audio fallback reports a reason");
+            auto_check(my_audio_play(audio, NULL, 0, 1.0f) == MY_ENODEV,
+                       "silent audio rejects playback with MY_ENODEV");
+        }
+    }
+
+    /* ---- 渲染与拾取性能回归 ---- */
+    {
+        my_scene* pick_scene = my_scene_new(window, "probe.pick");
+        my_game_obj* pick_obj = my_game_obj_new("probe.pick.obj", 1.0, 1.0);
+        my_dispatcher* pick_disp;
+        unsigned int rebuilds;
+
+        auto_check(pick_scene != NULL && pick_obj != NULL,
+                   "pick probe scene created");
+        if (pick_scene != NULL && pick_obj != NULL &&
+            my_game_obj_add_child((my_game_obj*)pick_scene, pick_obj) == MY_OK) {
+            my_game_obj_set_position(pick_obj, 0.5, 0.5);
+            pick_disp = my_scene_dispatcher(pick_scene);
+            (void)my_dispatcher_pick(pick_disp, 0.5, 0.5);
+            rebuilds = my_dispatcher_pick_rebuilds(pick_disp);
+
+            my_game_obj_set_position(pick_obj, 2.5, 2.5);
+            (void)my_dispatcher_pick(pick_disp, 2.5, 2.5);
+            auto_check(my_dispatcher_pick_rebuilds(pick_disp) == rebuilds,
+                       "moving an object keeps the pick cache");
+
+            my_game_obj_set_z(pick_obj, 1.0);
+            (void)my_dispatcher_pick(pick_disp, 2.5, 2.5);
+            auto_check(my_dispatcher_pick_rebuilds(pick_disp) == rebuilds + 1,
+                       "z change rebuilds the pick cache");
+        }
+        my_scene_destroy(pick_scene);
+    }
+
+    {
+        my_scene* render_scene = my_scene_new(window, "probe.render");
+        my_game_obj* objects[100];
+        double cx = my_camera_world_x(camera);
+        double cy = my_camera_world_y(camera);
+        int i;
+        int drawn;
+
+        auto_check(render_scene != NULL, "render probe scene created");
+        if (render_scene == NULL) {
+            my_scene_destroy(render_scene);
+            goto render_probe_done;
+        }
+        for (i = 0; i < 100; i++) {
+            objects[i] = my_game_obj_new("probe.render.obj", 0.5, 0.5);
+            if (objects[i] == NULL ||
+                my_game_obj_add_child((my_game_obj*)render_scene,
+                                      objects[i]) != MY_OK) {
+                objects[i] = NULL;
+                break;
+            }
+            my_game_obj_set_position(objects[i], cx, cy);
+        }
+        auto_check(i == 100, "render probe objects created");
+
+        my_renderer_begin(app->renderer, 0);
+        my_renderer_begin_camera(app->renderer, camera, 0.0, 0.0, 800.0, 600.0, 0);
+        drawn = my_renderer_draw_scene(app->renderer, render_scene);
+        my_renderer_end_camera(app->renderer);
+        my_renderer_end(app->renderer);
+        auto_check(drawn == 100 && my_renderer_draw_calls(app->renderer) == 1,
+                   "same-texture objects batch into one draw call");
+
+        for (i = 0; i < 100; i++) {
+            if (objects[i] != NULL) {
+                my_game_obj_set_position(objects[i], 10000.0, 10000.0);
+            }
+        }
+        my_renderer_begin(app->renderer, 0);
+        my_renderer_begin_camera(app->renderer, camera, 0.0, 0.0, 800.0, 600.0, 0);
+        drawn = my_renderer_draw_scene(app->renderer, render_scene);
+        my_renderer_end_camera(app->renderer);
+        my_renderer_end(app->renderer);
+        auto_check(drawn == 0 && my_renderer_draw_calls(app->renderer) == 0,
+                   "camera culling skips offscreen objects");
+
+render_probe_done:
+        my_scene_destroy(render_scene);
+    }
 
     /* ---- 关闭 ---- */
     my_game_quit(game);

@@ -3,7 +3,8 @@
  *
  * 职责：
  *   - 创建/销毁 GLSL 程序、1x1 白纹理、顶点属性状态；
- *   - 遍历场景树，收集可见对象，按 world_z 稳定排序后逐个绘制；
+ *   - 遍历场景树，收集可见对象，按 world_z 稳定排序后按连续纹理段合批；
+ *   - 相机 pass 内按世界包围圆裁剪屏幕外对象；
  *   - 提供调试线段（网格/坐标轴）绘制。
  *
  * 依赖：
@@ -32,7 +33,8 @@ void my_renderer_free(my_renderer* self);
 int  my_renderer_begin(my_renderer* self, int clear);
 void my_renderer_end(my_renderer* self);
 
-/* 遍历绘制：draw_children 不画 root 自己（窗口/场景当根时用它） */
+/* 遍历绘制：draw_children 不画 root 自己（窗口/场景当根时用它）。
+ * 返回实际进入批次的对象数；批次数由 my_renderer_draw_calls 查询。 */
 int my_renderer_draw_tree(my_renderer* self, my_game_obj* root);
 int my_renderer_draw_children(my_renderer* self, my_game_obj* root);
 
