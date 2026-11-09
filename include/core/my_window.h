@@ -96,6 +96,11 @@ int my_window_set_fullscreen(my_window* self, int on);
 int my_window_msaa_samples(my_window* self);
 int my_window_vsync(my_window* self);
 
+/* 已打开的 SDL GameController 数量（0..MY_WINDOW_MAX_GAMEPADS）。
+ * name() 返回 SDL 持有的只读名称；槽位无效或为空时返回空字符串。 */
+int my_window_gamepad_count(const my_window* self);
+const char* my_window_gamepad_name(const my_window* self, int slot);
+
 /* ==========================================================================
  * 视口与坐标换算
  * ========================================================================== */

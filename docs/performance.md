@@ -1,6 +1,6 @@
 # 性能评估与优化结果
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Date: 2026-11-07
 > Scope: 2D 场景渲染、对象更新、拾取缓存、UI 布局、内存占用
 
@@ -58,10 +58,14 @@ Windows XP 时代硬件没有实测。Pentium 4 / Athlon 64 / GeForce 6/7 级别
 | GPU | NVIDIA GeForce GT 730 |
 | 驱动 | NVIDIA 456.71 |
 | 系统 | Windows 10 19045，64 位 |
-| OpenGL | 4.6.0 NVIDIA 456.71（引擎使用 2.0 / GLSL 1.10 路径） |
+| OpenGL | 4.6.0 NVIDIA 456.71（测试机；引擎使用 1.4 固定管线路径） |
 | 构建 | Release，`-O2`，32 位 MinGW |
 | 窗口 | 800x600，4x MSAA，vsync 关闭，帧延迟 0 |
 | 音频 | SDL dummy 驱动，不参与测量 |
+
+> 下表的绝对耗时采集于 alpha4.1 的 GLSL 提交路径。alpha4.2 改为 OpenGL 1.4
+> 固定管线，合批、z 排序和相机裁剪算法未变；绝对数值可能随驱动/硬件略有
+> 差异，优化前后的趋势仍可作为参考。
 
 ---
 
@@ -188,7 +192,7 @@ collect 整棵树（计算一次 world matrix）
 每个纹理段一次 glDrawArrays
 ```
 
-顶点包含世界坐标、UV 和逐顶点颜色；着色器只需要 `u_proj * u_view`，
+顶点包含世界坐标、UV 和逐顶点颜色；固定管线用投影/模型视图矩阵一次设置，
 不再为每个对象上传世界矩阵和颜色 uniform。
 
 限制：
@@ -197,7 +201,7 @@ collect 整棵树（计算一次 world matrix）
 - 纹理频繁切换时仍会回退到多次 draw call；
 - 顶点变换在 CPU 完成，50,000 对象会产生约 300,000 个顶点、9.6 MB
   顶点数据；
-- OpenGL 2.0 没有实例化，未使用 VBO/VAO。
+- OpenGL 1.4 没有实例化，未使用 VBO/VAO。
 
 ### 5.2 相机裁剪
 

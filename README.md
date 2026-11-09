@@ -1,11 +1,11 @@
 # microYoukai
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Status: alpha
 > Target: Windows XP+ / POSIX
 
 microYoukai 是一个使用 C 编写的 2D 游戏引擎，采用内核风格的对象模型，基于
-SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行为为核心，
+SDL2 与 OpenGL 1.4+。引擎以显式生命周期、引用计数和表驱动行为为核心，
 目标是在保持 C 语言可移植性的同时提供可预测的资源管理。
 
 设计约束：
@@ -24,10 +24,11 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
   矩形命中测试；
 - **窗口**：`my_window`，SDL 窗口 + GL 上下文 + 事件泵 + 屏幕空间坐标换算，
   固定 UI 视口宽度（默认 12.8m）；
-- **渲染**：`my_renderer`，OpenGL 2.0 / GLSL 1.10，按 `world_z` 稳定排序，
+- **渲染**：`my_renderer`，OpenGL 1.4 固定管线，按 `world_z` 稳定排序，
   相机包围圆裁剪，按连续纹理段合批绘制；纹理/纯色、UV 子矩形、翻转、
   透明度、调试线段；
-- **纹理**：`my_texture`，PNG/JPG 加载、引用计数、自动垂直翻转；
+- **纹理**：`my_texture`，PNG/JPG 加载、引用计数、自动垂直翻转，
+  非 2 次幂图片转换为 POT 内容纹理并保留默认 UV；
 - **音频**：`my_audio` + `my_sound` / `my_music`，SDL2_mixer 后端，WAV/OGG/MP3，
   多通道音效、单音乐流、主/音乐/音效/UI 音量总线、暂停/恢复、淡入淡出、
   播放期引用计数与设备不可用时的静音降级；
@@ -38,7 +39,8 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
 - **像素 UI**：`my_ui` 像素坐标布局，面板、标签、按钮、滑块，支持锚点、
   resize 自动对齐、非拾取装饰层；
 - **手柄**：窗口自动打开最多 4 个 SDL GameController，支持热插拔、按钮、
-  摇杆/扳机轴和死区；
+  摇杆/扳机轴和死区；Windows 上关闭 SDL RAWINPUT 以兼容 XP，未映射的
+  Xbox 兼容设备会补标准 DirectInput 兜底映射；
 - **世界控件**：`my_button`、`my_slider`（米制，拖动使用指针捕获）；
 - **场景与相机**：`my_scene` 独立于窗口的虚拟世界；`my_camera` 正交机位
   （中心/旋转/可见高度、跟随、死区、中心边界）；`my_camera_view` 是像素
@@ -82,7 +84,7 @@ SDL2 与 OpenGL 2.0+。引擎以显式生命周期、引用计数和表驱动行
 #include "microYoukai.h"
 
 printf("%s (%#x)\n", my_version_string(), my_version_number());
-/* alpha4.1 (0x40100) */
+/* alpha4.2 (0x40200) */
 ```
 
 ## 最小程序
@@ -203,7 +205,7 @@ Windows 上 demo 构建后会将运行期 DLL 复制到 `test/demo/bin/Debug` /
 
 ### 质量门禁
 
-alpha4.1 的提交前检查：
+alpha4.2 的提交前检查：
 
 ```bat
 win32sdk\MinGW\bin\mingw32-make.exe clean
@@ -263,8 +265,15 @@ Demo 操作：
 | `Q` / `E` | 相机滚转 |
 | 暂停菜单 | Resume / Main Menu / Quit |
 
-**OpenGL 2.0+ 是硬要求**。只有 1.1（Windows 自带的 GDI Generic）时渲染器会
-失败，Demo 弹出“缺少 OpenGL 2.0 显卡驱动”。Windows XP 需要显卡厂商的 XP 驱动。
+**OpenGL 1.4+ 是硬要求**。只有 1.1（Windows 自带的 GDI Generic）时渲染器会
+失败，Demo 初始化失败并显示具体驱动错误。Windows XP 需要显卡厂商的 XP 驱动。
+所有纹理必须是 2 的幂；`my_texture` 会把非 2 次幂图片放进透明的 POT 画布，
+默认 UV 只覆盖内容区域。
+
+Windows 上引擎关闭了 SDL 2.0.22 默认启用的 RAWINPUT 手柄驱动（该驱动在
+Windows XP 上无法枚举设备），改用 DirectInput/XInput。Demo 启动日志会打印
+`gamepads: N [slot] name`；第三方手柄仍无反应时，可把
+`gamecontrollerdb.txt` 放在当前工作目录（通常是 exe 所在目录），引擎会自动加载。
 
 ## 目录
 
@@ -307,7 +316,7 @@ microYoukai/
 | [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机与内核对照 |
 | [docs/events.md](docs/events.md) | 事件与输入的分层、派发规则、通知链与测试覆盖 |
 | [docs/testing.md](docs/testing.md) | 构建矩阵、测试分层、质量门禁与截图约定 |
-| [docs/versioning.md](docs/versioning.md) | 版本号、兼容性策略与 alpha4.1 状态 |
+| [docs/versioning.md](docs/versioning.md) | 版本号、兼容性策略与 alpha4.2 状态 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [test/demo/README.md](test/demo/README.md) | demo 子项目的构建、链接方式与操作说明 |
 
@@ -379,13 +388,15 @@ int main(int argc, char* argv[])
 
 ## 状态与边界
 
-alpha4.1 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正交相机、纹理、
+alpha4.2 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正交相机、纹理、
 音频、事件捕获/目标/冒泡、键盘/鼠标/手柄输入、拾取缓存、TTF 屏幕文字、
 像素 UI 以及世界空间控件。
 
 当前限制：
 
 - 单窗口、单线程、单音频设备；
+- 渲染器使用 OpenGL 1.4 固定管线，没有自定义着色器、VBO/VAO 或可替换管线；
+  所有纹理必须是 POT，非 2 次幂图片在加载时转换；
 - 每个对象先变换到世界空间，再按连续纹理段合批；多纹理交错时仍会拆成多个
   批次，没有纹理图集和实例化；
 - 相机 pass 会按包围圆裁剪屏幕外对象；没有空间分区或层级裁剪；

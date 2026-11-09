@@ -3,6 +3,41 @@
 本文件记录面向用户的版本变更。格式参考 Keep a Changelog，版本号遵循
 [docs/versioning.md](docs/versioning.md)。
 
+## [alpha4.2] - 2026-11-08
+
+### Added
+
+- `my_texture_tex_width` / `my_texture_tex_height`：查询实际上传的 POT 纹理
+  尺寸；`my_texture_width` / `height` 继续返回原始内容尺寸。
+- `my_window_gamepad_count` / `my_window_gamepad_name`：查询实际打开的手柄
+  数量和 SDL 名称，便于 Windows XP 上排查设备识别问题。
+- `--autotest` 新增非 2 次幂表面转 POT、默认内容 UV、透明布局节点跳过和
+  POT 纹理尺寸检查。
+
+### Changed
+
+- 渲染器最低要求从 OpenGL 2.0 / GLSL 1.10 降到 **OpenGL 1.4 固定管线**；
+  移除运行期 GLSL 程序、GL 2.0 入口点表和顶点属性数组。
+- 渲染器改用 `glMatrixMode` / `glLoadMatrixf`、`glTexEnvi(GL_MODULATE)` 和
+  客户端顶点数组；批处理、z 排序与相机裁剪行为保持不变。
+- 所有纹理强制为 2 的幂。非 2 次幂图片不缩放，按 OpenGL 原点正确翻转后放在
+  透明 POT 画布左下角；`my_game_obj_set_texture` 默认把 UV 设为内容矩形，
+  图集可用 `my_game_obj_set_uv` 覆盖。
+- 版本号更新为 `alpha4.2`（`0x00040200`）。
+- README、API、版本、性能、测试和 Demo 文档同步更新。
+
+### Fixed
+
+- 修复透明布局节点（`alpha == 0`）被渲染器当作内存错误，导致同一批次后的
+  对象不再绘制的问题；现在透明节点会跳过，后续对象继续绘制。该问题此前会
+  让菜单标题等透明容器后的控件不显示。
+- 修复 Windows XP 上 Xbox 兼容手柄无法控制的问题：SDL 2.0.22 默认启用的
+  RAWINPUT 手柄驱动在 XP 上无法枚举设备（SDL issue #6400）；Windows 构建
+  现在关闭该驱动，改走 DirectInput/XInput，并自动加载当前目录的
+  `gamecontrollerdb.txt`。
+- 对没有 SDL 映射、名称含 Xbox/XInput/360 的第三方手柄补标准 DirectInput
+  兜底映射，覆盖左摇杆、面键、肩键、D-pad 和 Start/Back。
+
 ## [alpha4.1] - 2026-11-07
 
 ### Added

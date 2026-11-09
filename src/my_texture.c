@@ -1,14 +1,18 @@
 /* ===========================================================================
- * src/my_texture.c —— 纹理加载与 GL 上传
+ * src/my_texture.c —— 纹理加载、POT 转换与 GL 上传
  *
- * 只用 OpenGL 1.1 的纹理接口（glGenTextures/glTexImage2D/...），
- * 所以本文件不依赖任何 GL 2.0 函数指针表。
+ * 只使用 OpenGL 1.4 核心的纹理接口（glGenTextures/glTexImage2D/...），
+ * 不依赖 GLSL、函数指针表或非 2 次幂纹理扩展。
+ *
+ * POT 策略：原图像素不缩放，放在 POT 画布的**左下角**，其余区域透明；
+ * 内容尺寸和纹理尺寸分开保存，默认 UV 只覆盖内容矩形。
  * =========================================================================== */
 #include "core/my_texture.h"
 
 #include <SDL2/SDL_image.h>
 #include <SDL2/SDL_opengl.h>
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,6 +59,30 @@ int my_texture_height(const my_texture* self) {
     return my_texture_valid(self) ? self->height : 0;
 }
 
+int my_texture_tex_width(const my_texture* self) {
+    return my_texture_valid(self) ? self->tex_width : 0;
+}
+
+int my_texture_tex_height(const my_texture* self) {
+    return my_texture_valid(self) ? self->tex_height : 0;
+}
+
+/* 最小的 2 的幂；0 表示尺寸不可用/溢出。 */
+static int next_pot(int value) {
+    int pot = 1;
+
+    if (value <= 0) {
+        return 0;
+    }
+    while (pot < value) {
+        if (pot >= (1 << 30)) {
+            return 0;
+        }
+        pot <<= 1;
+    }
+    return pot;
+}
+
 void my_texture_get(my_texture* self) {
     if (my_texture_valid(self)) {
         my_object_get(&self->base);
@@ -68,17 +96,22 @@ void my_texture_put(my_texture* self) {
 }
 
 /* --------------------------------------------------------------------------
- * 从"已转成 RGBA32"的表面创建纹理：
+ * 从"已转成 RGBA32"的表面创建 POT 纹理：
  *   - RGBA32 在小端机器上内存字节序是 R,G,B,A，正好对应 GL_RGBA；
- *   - 逐行倒序拷贝，让 GL 纹理第 0 行 = 图片最下面一行。
+ *   - 内容放在 POT 画布左下角，像素不缩放；右侧/上方补透明；
+ *   - 逐行倒序拷贝，让 GL 纹理第 0 行 = 图片最下面一行；
+ *   - 默认 UV 由 my_game_obj_set_texture 按内容尺寸/纹理尺寸设置。
  * -------------------------------------------------------------------------- */
 static my_texture* texture_create(SDL_Surface* surface) {
     my_texture* self;
     unsigned char* src;
     unsigned char* flipped;
     size_t row_bytes;
+    size_t flipped_size;
     int w;
     int h;
+    int tex_w;
+    int tex_h;
     int y;
     int locked = 0;
 
@@ -94,7 +127,15 @@ static my_texture* texture_create(SDL_Surface* surface) {
 
     w = surface->w;
     h = surface->h;
+    tex_w = next_pot(w);
+    tex_h = next_pot(h);
+    if (tex_w <= 0 || tex_h <= 0 ||
+        (size_t)tex_w > SIZE_MAX / 4u / (size_t)tex_h) {
+        SDL_SetError("my_texture: surface is too large for a POT texture");
+        return NULL;
+    }
     row_bytes = (size_t)w * 4u;
+    flipped_size = (size_t)tex_w * (size_t)tex_h * 4u;
 
     self = (my_texture*)calloc(1, sizeof(*self));
     if (self == NULL) {
@@ -108,8 +149,11 @@ static my_texture* texture_create(SDL_Surface* surface) {
     }
     self->width = w;
     self->height = h;
+    self->tex_width = tex_w;
+    self->tex_height = tex_h;
 
-    flipped = (unsigned char*)malloc(row_bytes * (size_t)h);
+    /* calloc 把留白初始化为透明黑。 */
+    flipped = (unsigned char*)calloc(1, flipped_size);
     if (flipped == NULL) {
         my_object_free(&self->base);
         SDL_SetError("my_texture: out of memory");
@@ -126,7 +170,7 @@ static my_texture* texture_create(SDL_Surface* surface) {
     }
     src = (unsigned char*)surface->pixels;
     for (y = 0; y < h; y++) {
-        memcpy(flipped + (size_t)y * row_bytes,
+        memcpy(flipped + (size_t)y * (size_t)tex_w * 4u,
                src + (size_t)(h - 1 - y) * (size_t)surface->pitch,
                row_bytes);
     }
@@ -152,8 +196,8 @@ static my_texture* texture_create(SDL_Surface* surface) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 flipped);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex_w, tex_h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, flipped);
     free(flipped);
 
     if (glGetError() != GL_NO_ERROR) {

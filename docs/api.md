@@ -1,9 +1,9 @@
 # microYoukai 用户 API 手册
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Status: alpha
 > Target: Windows XP+ / POSIX
-> Toolchain: SDL2 + OpenGL 2.0+
+> Toolchain: SDL2 + OpenGL 1.4+（固定管线，POT 纹理）
 
 对应头文件：
 
@@ -357,16 +357,20 @@ y' = b*x + d*y + f
 
 ### 2.6 OpenGL 要求
 
-渲染器要求 **OpenGL 2.0+ / GLSL 1.10**。Windows 自带的 `GDI Generic` 只有 1.1，
-这种情况下：
+渲染器要求 **OpenGL 1.4+**，使用固定管线，不要求 GLSL、VBO 或 VAO。
+Windows 自带的 `GDI Generic` 只有 1.1，这种情况下：
 
 - `my_window_new` 仍可能成功；
 - `my_renderer_new` 返回 `NULL`，`SDL_GetError()` 里是
-  `OpenGL 2.0+ is required ... Install or update the graphics driver.`；
-- Demo 会弹出“缺少 OpenGL 2.0 显卡驱动”的错误框。
+  `OpenGL 1.4+ is required ... Install or update the graphics driver.`；
+- Demo 初始化失败，消息框里显示具体的驱动错误。
 
-GL 2.0 的入口点由 `SDL_GL_GetProcAddress` 运行期加载，不依赖 GLEW/GLAD。
-Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可能只有软件实现。
+引擎不使用 GLSL，也不需要 `SDL_GL_GetProcAddress` 加载 GL 2.0 入口点；只调用
+`opengl32.dll` 直接导出的 1.1 函数以及 1.4 核心固定管线状态。Windows XP 上
+需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可能只有软件实现。
+
+所有纹理必须是 2 的幂。`my_texture` 在加载时把非 2 次幂图片放入透明的 POT
+画布，`my_game_obj_set_texture` 会把默认 UV 限制在内容矩形内。
 
 窗口创建会依次尝试 **4x / 2x / 关闭 MSAA**，不会因为显卡不支持多重采样而
 启动失败；实际样本数用 `my_window_msaa_samples()` 查询。渲染器每帧启用
@@ -387,7 +391,7 @@ Windows XP 上需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可�
 | [`core/my_window.h`](../include/core/my_window.h) | `my_window` | SDL 窗口、GL 上下文、帧循环、坐标换算 |
 | [`core/my_scene.h`](../include/core/my_scene.h) | `my_scene`、`my_scene_ops` | 虚拟世界根、场景生命周期与世界派发器 |
 | [`core/my_camera.h`](../include/core/my_camera.h) | `my_camera` | 2D 正交机位：中心、旋转、可见高度、跟随 |
-| [`core/my_renderer.h`](../include/core/my_renderer.h) | `my_renderer` | GLSL 程序、场景遍历、相机 pass、排序绘制、调试线 |
+| [`core/my_renderer.h`](../include/core/my_renderer.h) | `my_renderer` | 固定管线、场景遍历、相机 pass、排序绘制、调试线 |
 | [`core/my_texture.h`](../include/core/my_texture.h) | `my_texture` | 图片 → GL 纹理，引用计数 |
 | [`core/my_sound.h`](../include/core/my_sound.h) | `my_sound` | 已解码音效，引用计数 |
 | [`core/my_music.h`](../include/core/my_music.h) | `my_music` | 流式音乐，引用计数 |
@@ -612,7 +616,7 @@ struct my_game_obj {
 |---|---|---|
 | `texture` | `NULL` | 强引用；`NULL` 时用 1×1 白纹理 + 颜色 |
 | `r, g, b, a` | `1.0` | 染色 + 透明度，`0..1` |
-| `u0, v0, u1, v1` | `0, 0, 1, 1` | UV 子矩形；`v=0` 是图片底部 |
+| `u0, v0, u1, v1` | `0, 0, 1, 1` | UV 子矩形；`v=0` 是图片底部。设置纹理时自动改为内容矩形 |
 | `flags` | `0` | `MY_RF_FLIP_X` / `MY_RF_FLIP_Y`，只翻 UV |
 
 `width/height` 由构造函数给出，单位米；窗口缩放不会改变它们。
@@ -704,7 +708,7 @@ my_label* my_label_new(const char* name)
 
 | 函数 | 说明 |
 |---|---|
-| `my_game_obj_set_texture(self, texture)` | 设置纹理；内部 `get`，旧纹理 `put`；传 `NULL` 清除 |
+| `my_game_obj_set_texture(self, texture)` | 设置纹理；内部 `get`，旧纹理 `put`；传 `NULL` 清除；UV 重置为内容矩形 |
 | `my_game_obj_texture(self)` | 返回借用指针，不要 `put` |
 | `my_game_obj_set_color(self, r, g, b, a)` | 染色 + 透明度，逐通道 clamp 到 `0..1` |
 | `my_game_obj_set_alpha(self, alpha)` | 只改透明度，clamp 到 `0..1` |
@@ -764,6 +768,12 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
   原因在 `SDL_GetError()`；
 - 窗口会尝试初始化手柄子系统并打开最多 `MY_WINDOW_MAX_GAMEPADS`（4）个
   已连接手柄；手柄子系统失败不影响窗口/键鼠；
+- Windows 上固定关闭 SDL 的 RAWINPUT 手柄驱动：SDL 2.0.22 的 RAWINPUT 在
+  Windows XP 上无法枚举设备，而引擎最多只需要 4 个手柄，关闭后走
+  DirectInput/XInput；同时自动加载当前目录的 `gamecontrollerdb.txt`；
+- 没有 SDL 映射、但名称是 Xbox/XInput/360 系列的设备，会补一个标准
+  DirectInput 布局的兜底映射；可用 `my_window_gamepad_count` /
+  `my_window_gamepad_name` 查看实际打开的设备；
 - `my_window_new` 不检查 GL 版本，版本检查在 `my_renderer_new`。
 
 ### 6.2 帧循环
@@ -779,6 +789,8 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 | `my_window_set_fullscreen(self, on)` | `int` | 全屏切换；独占失败时回退桌面全屏，成功后刷新视口 |
 | `my_window_msaa_samples(self)` | `int` | 驱动实际给出的 MSAA 样本数；`0` = 未启用 |
 | `my_window_vsync(self)` | `int` | `SDL_GL_SetSwapInterval(1)` 是否成功 |
+| `my_window_gamepad_count(self)` | `int` | 已打开的手柄数量，`0..4` |
+| `my_window_gamepad_name(self, slot)` | `const char*` | SDL 手柄名称；无效槽位返回空字符串 |
 
 推荐的每帧顺序：
 
@@ -892,25 +904,24 @@ API 操作。直接改 `base.width` 会破坏视口一致性。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `my_renderer_new(window)` | `my_renderer*` | 要求窗口有效、GL 上下文可 current、GL ≥ 2.0 |
-| `my_renderer_free(self)` | `void` | 删除 GL 程序/白纹理；NULL 安全 |
+| `my_renderer_new(window)` | `my_renderer*` | 要求窗口有效、GL 上下文可 current、GL ≥ 1.4 |
+| `my_renderer_free(self)` | `void` | 删除白纹理；NULL 安全 |
 
 创建过程：
 
 1. `my_window_make_current`；
-2. 读 `GL_VERSION`，低于 2.0 直接失败；
-3. 通过 `SDL_GL_GetProcAddress` 加载 21 个 GL 2.0 入口点；
-4. 编译 GLSL 1.10 顶点/片元着色器并链接；
-5. 创建 1×1 白纹理（无纹理对象也走同一条着色器）。
+2. 读 `GL_VERSION`，低于 1.4 直接失败；
+3. 创建 1×1 白纹理（无纹理对象也走同一条固定管线）。
 
-失败时返回 `NULL`，`SDL_GetError()` 里带具体原因（缺函数、编译失败、版本低等）。
+失败时返回 `NULL`，`SDL_GetError()` 里带具体原因（无上下文、版本低、
+白纹理创建失败等）。
 
 ### 7.2 一帧的绘制
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
 | `my_renderer_begin(self, clear)` | `int` | 绑定上下文、设视口/投影/混合、清零统计；`clear != 0` 清屏 |
-| `my_renderer_end(self)` | `void` | 关闭顶点属性数组、解绑程序 |
+| `my_renderer_end(self)` | `void` | 关闭纹理和客户端数组 |
 | `my_renderer_draw_tree(self, root)` | `int` | 绘制 root 及其子树，按 world_z 稳定排序 |
 | `my_renderer_draw_children(self, root)` | `int` | 只绘制 root 的子节点（窗口当根时用这个） |
 | `my_renderer_draw_object(self, obj)` | `void` | 立即画一个对象，不排序 |
@@ -941,9 +952,12 @@ my_window_present(win);
 - 收集顺序是深度优先；排序按 `world_z` 升序（小的先画、在后面），z 相同
   按收集顺序稳定排列，因此同层“后添加的”盖在“先添加的”上面。
 - `visible == 0` 的节点连同子树一起跳过。
+- `render.a == 0` 的节点自身不进入批次，但**子树仍会遍历**；UI 的透明布局
+  容器依赖这一点。跳过透明节点不会中断后续对象的绘制。
 - 相机 pass 内会按世界包围圆裁剪屏幕外对象；UI pass 与低层直接绘制不裁剪。
 - 连续且同纹理的对象会合批为一个 `glDrawArrays(GL_TRIANGLES)`；纹理切换时
-  批次拆分。`draw_calls` 是本帧批次数，不是对象数。
+  批次拆分。`draw_calls` 是本帧批次数，不是对象数。所有纹理必须是 POT，
+  由 `my_texture` 在加载时保证。
 
 ### 7.3 调试线段
 
@@ -1012,7 +1026,7 @@ my_renderer_end(r);
 它不参与 UI 绘制，但会接住指针，把事件换算成世界坐标后转发给 scene。UI 永远
 画在相机区域之后，所以菜单可以盖住世界。
 
-> 相机 pass 用 `glViewport + glScissor`，不是 FBO；Windows XP 的 GL 2.0 驱动
+> 相机 pass 用 `glViewport + glScissor`，不是 FBO；Windows XP 的 GL 1.4 驱动
 > 也能用。**显示矩形本身**不能旋转/做后处理（相机内容可以旋转），但分屏、
 > 画中画、小地图都足够。
 
@@ -1132,12 +1146,13 @@ my_renderer_end(r);
 | 函数 | 返回 | 说明 |
 |---|---|---|
 | `my_texture_load(path)` | `my_texture*` | 从 PNG/JPG 加载；引用计数 1 |
-| `my_texture_from_surface(surface)` | `my_texture*` | 从任意格式的 `SDL_Surface` 创建；调用者保留 surface |
+| `my_texture_from_surface(surface)` | `my_texture*` | 从任意格式的 `SDL_Surface` 创建 POT 纹理；调用者保留 surface |
 | `my_texture_get(self)` | `void` | 引用 +1；NULL 安全 |
 | `my_texture_put(self)` | `void` | 引用 -1；归零时删除 GL 纹理 |
 | `my_texture_valid(self)` | `int` | magic 检查 |
 | `my_texture_id(self)` | `unsigned int` | GL 纹理名；无效返回 0 |
-| `my_texture_width(self)` / `height(self)` | `int` | 像素尺寸 |
+| `my_texture_width(self)` / `height(self)` | `int` | 原始内容像素尺寸 |
+| `my_texture_tex_width(self)` / `tex_height(self)` | `int` | 实际 GL 纹理尺寸，2 的幂 |
 
 ### 8.2 使用约定
 
@@ -1155,8 +1170,14 @@ my_texture_put(tex);        /* 对象持有一份，调用者放掉自己的 */
   在 `my_window_destroy` 之后释放纹理，`glDeleteTextures` 没有上下文，属于未定义行为。
 - `my_texture_load` 内部会 `IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG)`；不负责 `IMG_Quit`。
 - 上传时统一转成 RGBA32，并**上下翻转**，所以纹理的 `v=0` 对应图片底部，
-  与世界坐标 y 向上一致；UV 默认 `(0,0)-(1,1)` 显示正立图片。
-- 过滤是 `GL_LINEAR`，包裹是 `GL_CLAMP_TO_EDGE`；OpenGL 2.0 支持非 2 次幂纹理。
+  与世界坐标 y 向上一致。
+- 所有 GL 纹理都是 2 的幂。非 2 次幂图片**不缩放**，像素放在透明 POT 画布
+  左下角；`my_texture_width/height` 是原图尺寸，`my_texture_tex_width/height`
+  是 GL 纹理尺寸。
+- `my_game_obj_set_texture` 会把 UV 设为内容矩形
+  `(0,0)-(width/tex_width, height/tex_height)`，所以默认不会显示 POT 留白。
+  图集子矩形在 `set_texture` 之后用 `my_game_obj_set_uv` 覆盖。
+- 过滤是 `GL_LINEAR`，包裹是 `GL_CLAMP_TO_EDGE`。
 - `my_texture_from_surface` 会复制/转换表面，调用者仍拥有传入的 surface。
 - 纹理的 `name` 在 `my_texture_load` 里被设为路径，方便调试；`from_surface` 没有名字。
 
@@ -2257,11 +2278,11 @@ done:
 
 `SDL_GetError()` 会说明原因：
 
-- `OpenGL 2.0+ is required...`：驱动只有 GL 1.1（常见于 XP 无厂商驱动、
+- `OpenGL 1.4+ is required...`：驱动只有 GL 1.1（常见于 XP 无厂商驱动、
   远程桌面、虚拟机）；
 - `cannot make the GL context current`：窗口/上下文创建失败；
-- `shader compile failed` / `program link failed`：驱动 GLSL 实现有问题；
-- `OpenGL 2.0 function ... is missing`：驱动不完整。
+- `failed to create the white texture`：驱动无法创建基础纹理；
+- `surface is too large for a POT texture`：图片尺寸超出可转换范围。
 
 不是代码问题，先装/更新显卡驱动。
 
@@ -2348,15 +2369,22 @@ my_object_destroy(&obj->base);        /* 再次销毁 -> 访问已释放内存 *
 
 ### 16.11 手柄没反应
 
-- 确认 SDL 能识别手柄（`SDL_IsGameController`）；部分手柄需要
-  `gamecontrollerdb.txt`，在 `my_window_new` 前调
+- 先用 `my_window_gamepad_count()` / `my_window_gamepad_name()` 确认窗口实际
+  打开了几个手柄；Demo 启动日志也会打印 `gamepads: N [slot] name`；
+- Windows 构建会关闭 SDL 的 RAWINPUT 手柄驱动。SDL 2.0.22 的 RAWINPUT 在
+  Windows XP 上无法枚举设备（SDL issue #6400）；关闭后走 DirectInput/XInput；
+- 部分第三方手柄需要 `gamecontrollerdb.txt`。引擎会自动加载当前目录下的
+  该文件；也可以在 `my_window_new` 前自行调用
   `SDL_GameControllerAddMappingsFromFile()`；
+- 名称含 Xbox/XInput/360 但 SDL 没有映射的设备，引擎会补一个标准
+  DirectInput 布局的兜底映射（左摇杆、面键、肩键、D-pad、Start/Back）；
 - 窗口创建时自动打开已连接手柄，热插拔由 `MY_EV_GAMEPAD_ADDED/REMOVED` 处理；
 - 检查绑定用的是 `SDL_CONTROLLER_BUTTON_*` / `SDL_CONTROLLER_AXIS_*`，
   不是老式 `SDL_Joystick` 的编号；
 - 左摇杆 Y 向上是 `-1`，`move_y` 绑定记得 `invert=1`；
 - 轴值在死区内会被当成 0（默认 `0.2`）；`my_input_down` 对轴动作也按死区判断；
-- 没有手柄时可以用 `--autotest` 的合成事件验证映射逻辑。
+- `--autotest` 会用合成 `SDL_CONTROLLERAXISMOTION` /
+  `SDL_CONTROLLERBUTTONDOWN` 事件验证 SDL → `my_event` → `my_input` 链路。
 
 ### 16.12 屏幕文字不显示
 
@@ -2561,11 +2589,11 @@ my_audio_set_bus_volume(audio, MY_AUDIO_BUS_UI, 0.7f);
 |---|---|
 | `my_object.h` | `my_object_new` `my_object_init` `my_object_get` `my_object_put` `my_object_destroy` `my_object_free` `my_object_valid` `my_object_add_child` `my_object_del_child` `my_object_activate` `my_object_first_child` `my_object_next_sibling` `my_object_child_count` `my_object_set_name` `my_object_name` `my_object_parent` `my_object_set_private` `my_object_private` `my_object_flush` `my_object_render` |
 | `my_game_obj.h` | `my_game_obj_new` `my_game_obj_init` `my_game_obj_valid` `my_game_obj_ops` `my_game_obj_set_position` `my_game_obj_set_z` `my_game_obj_set_rotation` `my_game_obj_set_scale` `my_game_obj_set_size` `my_game_obj_set_anchor` `my_game_obj_set_texture` `my_game_obj_texture` `my_game_obj_set_color` `my_game_obj_set_uv` `my_game_obj_set_flip` `my_game_obj_set_alpha` `my_game_obj_set_visible` `my_game_obj_visible` `my_game_obj_set_pickable` `my_game_obj_pickable` `my_game_obj_mark_dirty` `my_game_obj_world_matrix` `my_game_obj_world_x` `my_game_obj_world_y` `my_game_obj_world_z` `my_game_obj_world_rotation` `my_game_obj_world_scale` `my_game_obj_world_to_local` `my_game_obj_contains` `my_game_obj_parent` `my_game_obj_first_child` `my_game_obj_next_sibling` `my_game_obj_add_child` |
-| `my_window.h` | `my_window_new` `my_window_destroy` `my_window_valid` `my_window_pump` `my_window_dispatcher` `my_window_should_close` `my_window_request_close` `my_window_make_current` `my_window_present` `my_window_set_fullscreen` `my_window_msaa_samples` `my_window_vsync` `my_window_set_view_width` `my_window_ppm` `my_window_view_height` `my_window_pixel_to_world` `my_window_world_to_pixel` `my_window_sdl` |
+| `my_window.h` | `my_window_new` `my_window_destroy` `my_window_valid` `my_window_pump` `my_window_dispatcher` `my_window_should_close` `my_window_request_close` `my_window_make_current` `my_window_present` `my_window_set_fullscreen` `my_window_msaa_samples` `my_window_vsync` `my_window_gamepad_count` `my_window_gamepad_name` `my_window_set_view_width` `my_window_ppm` `my_window_view_height` `my_window_pixel_to_world` `my_window_world_to_pixel` `my_window_sdl` |
 | `my_scene.h` | `my_scene_new` `my_scene_destroy` `my_scene_valid` `my_scene_get` `my_scene_put` `my_scene_dispatcher` `my_scene_dispatch` `my_scene_set_ops` `my_scene_get_ops` `my_scene_userdata` `my_scene_enter` `my_scene_leave` `my_scene_pause` `my_scene_resume` `my_scene_update` `my_scene_entered` `my_scene_paused` `my_scene_active` `my_scene_get_mode` `my_scene_update_count` |
 | `my_camera.h` | `my_camera_new` `my_camera_destroy` `my_camera_valid` `my_camera_get` `my_camera_put` `my_camera_set_position` `my_camera_set_rotation` `my_camera_set_view_height` `my_camera_view_height` `my_camera_zoom_by` `my_camera_set_clear_color` `my_camera_view_matrix` `my_camera_world_to_view` `my_camera_view_to_world` `my_camera_world_x` `my_camera_world_y` `my_camera_world_rotation` `my_camera_follow` `my_camera_clear_follow` `my_camera_set_follow_offset` `my_camera_set_deadzone` `my_camera_set_bounds` `my_camera_clear_bounds` `my_camera_update` |
 | `my_renderer.h` | `my_renderer_new` `my_renderer_free` `my_renderer_begin` `my_renderer_end` `my_renderer_draw_tree` `my_renderer_draw_children` `my_renderer_draw_object` `my_renderer_draw_lines` `my_renderer_begin_camera` `my_renderer_end_camera` `my_renderer_draw_scene` `my_renderer_draw_camera` `my_renderer_draw_ui` `my_renderer_screenshot` `my_renderer_object_count` `my_renderer_draw_calls` `my_renderer_gl_version` `my_renderer_gl_renderer` |
-| `my_texture.h` | `my_texture_load` `my_texture_from_surface` `my_texture_get` `my_texture_put` `my_texture_valid` `my_texture_id` `my_texture_width` `my_texture_height` |
+| `my_texture.h` | `my_texture_load` `my_texture_from_surface` `my_texture_get` `my_texture_put` `my_texture_valid` `my_texture_id` `my_texture_width` `my_texture_height` `my_texture_tex_width` `my_texture_tex_height` |
 | `my_sound.h` | `my_sound_get` `my_sound_put` `my_sound_valid` `my_sound_duration` `my_sound_name` |
 | `my_music.h` | `my_music_get` `my_music_put` `my_music_valid` `my_music_name` |
 | `my_audio.h` | `my_audio_options_default` `my_audio_new` `my_audio_free` `my_audio_valid` `my_audio_available` `my_audio_error` `my_audio_frequency` `my_audio_channels` `my_audio_chunk_size` `my_audio_channel_count` `my_audio_decoder_flags` `my_audio_load_sound` `my_audio_load_sound_rw` `my_audio_load_music` `my_audio_load_music_rw` `my_audio_set_bus_volume` `my_audio_bus_volume` `my_audio_set_master_volume` `my_audio_master_volume` `my_audio_play` `my_audio_play_bus` `my_audio_play_fade` `my_audio_stop` `my_audio_pause` `my_audio_resume` `my_audio_channel_playing` `my_audio_channel_paused` `my_audio_set_channel_volume` `my_audio_channel_volume` `my_audio_channel_effective_volume` `my_audio_channel_bus` `my_audio_playing_channels` `my_audio_stop_all` `my_audio_pause_all` `my_audio_resume_all` `my_audio_play_music` `my_audio_stop_music` `my_audio_pause_music` `my_audio_resume_music` `my_audio_music_playing` `my_audio_music_paused` `my_audio_set_music_volume` `my_audio_music_volume` `my_audio_current_music` `my_audio_update` |

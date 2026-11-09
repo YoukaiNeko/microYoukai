@@ -390,13 +390,34 @@ void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y)
     my_event_pick_invalidate_obj(&self->base);
 }
 
-/* 纹理是强引用：先 get 新的，再 put 旧的（同一个纹理时也不会提前释放） */
+/* 纹理是强引用：先 get 新的，再 put 旧的（同一个纹理时也不会提前释放）。
+ * 设置纹理时把 UV 重置为该纹理的内容矩形；POT 留白不会进入默认绘制区域。
+ * 需要图集子矩形时，在 set_texture 之后调用 my_game_obj_set_uv。 */
 void my_game_obj_set_texture(my_game_obj* self, my_texture* texture) {
+    int tex_w;
+    int tex_h;
+
     if (!my_game_obj_valid(self)) return;
     if (self->render.texture == texture) return;
     my_texture_get(texture);
     my_texture_put(self->render.texture);
     self->render.texture = texture;
+
+    self->render.u0 = 0.0;
+    self->render.v0 = 0.0;
+    self->render.u1 = 1.0;
+    self->render.v1 = 1.0;
+    if (texture == NULL) {
+        return;
+    }
+    tex_w = my_texture_tex_width(texture);
+    tex_h = my_texture_tex_height(texture);
+    if (tex_w > 0 && tex_h > 0) {
+        self->render.u1 = (double)my_texture_width(texture) / (double)tex_w;
+        self->render.v1 = (double)my_texture_height(texture) / (double)tex_h;
+        if (self->render.u1 > 1.0) self->render.u1 = 1.0;
+        if (self->render.v1 > 1.0) self->render.v1 = 1.0;
+    }
 }
 
 my_texture* my_game_obj_texture(const my_game_obj* self) {

@@ -1,6 +1,6 @@
 # microYoukai demo
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Status: alpha
 
 This subproject is a normal consumer of the engine. It does **not** compile the
@@ -103,8 +103,9 @@ It covers version consistency, scene lifecycle idempotence, invalid push/pop,
 deferred replacement, pause/resume callbacks, modal update freeze and input
 barrier, additive concurrent updates, top-down input order, event consumption,
 ESC/F3 input, UI-driven scene transitions, camera follow, full-stack
-replacement, 16-cycle stack stress, audio resources/channels/music, and shutdown
-cleanup.
+replacement, 16-cycle stack stress, audio resources/channels/music, POT texture
+conversion and content UVs, transparent layout-node skipping, synthetic
+gamepad axis/button events, and shutdown cleanup.
 
 The audio checks run with `SDL_AUDIODRIVER=dummy` unless the caller already set
 a driver, so they work on machines without an audio device.

@@ -40,7 +40,8 @@ struct my_mat2x3 {
  * 渲染属性：渲染器需要的全部"外观"数据，值嵌入 my_game_obj
  *   - texture：强引用（渲染器用 my_texture_id 取 GL 句柄）；NULL = 无纹理
  *   - r/g/b/a：染色与透明度，默认 1；无纹理时表示纯色矩形
- *   - u0..v1：UV 矩形，默认整张图；用于图集/精灵表
+ *   - u0..v1：UV 矩形；设置纹理时默认覆盖内容矩形（POT 留白除外），
+ *     图集/精灵表可用 my_game_obj_set_uv 覆盖
  *   - flags：MY_RF_FLIP_X / MY_RF_FLIP_Y，只翻转 UV，不改变顶点
  * -------------------------------------------------------------------------- */
 struct my_render_props {
@@ -112,6 +113,8 @@ void my_game_obj_set_rotation(my_game_obj* self, double degrees);
 void my_game_obj_set_scale(my_game_obj* self, double sx, double sy);
 void my_game_obj_set_size(my_game_obj* self, double width, double height);
 void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y);
+/* 设置纹理；UV 重置为纹理内容矩形（POT 留白不显示）。
+ * 图集子矩形请在调用后用 my_game_obj_set_uv 覆盖。 */
 void my_game_obj_set_texture(my_game_obj* self, my_texture* texture);
 my_texture* my_game_obj_texture(const my_game_obj* self);
 void my_game_obj_set_color(my_game_obj* self, double r, double g, double b, double a);

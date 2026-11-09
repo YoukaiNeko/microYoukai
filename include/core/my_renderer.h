@@ -1,20 +1,21 @@
 /* ===========================================================================
- * include/my_renderer.h —— OpenGL 2.0+ 渲染器
+ * include/my_renderer.h —— OpenGL 1.4+ 渲染器
  *
  * 职责：
- *   - 创建/销毁 GLSL 程序、1x1 白纹理、顶点属性状态；
+ *   - 创建/销毁 1x1 白纹理与固定管线状态；
  *   - 遍历场景树，收集可见对象，按 world_z 稳定排序后按连续纹理段合批；
  *   - 相机 pass 内按世界包围圆裁剪屏幕外对象；
  *   - 提供调试线段（网格/坐标轴）绘制。
  *
  * 依赖：
- *   - 当前 GL 上下文必须至少是 OpenGL 2.0（GLSL 1.10）；
+ *   - 当前 GL 上下文必须至少是 OpenGL 1.4；
  *     只有 1.1（微软 GDI Generic）时 my_renderer_new 返回 NULL，
  *     SDL_GetError() 里是"缺少显卡驱动"的说明。
- *   - 所有 GL 2.0 入口点通过 SDL_GL_GetProcAddress 加载，不依赖 GLEW。
+ *   - 只使用固定管线和客户端顶点数组，不要求 GLSL/VBO/VAO。
+ *   - 所有纹理必须是 2 的幂；my_texture 在加载时负责转换。
  *
- * 坐标：顶点在局部空间（米），着色器用 u_proj * u_world 送到 NDC；
- *       u_proj 由窗口的视口宽高（米）生成，y 向上、原点左下。
+ * 坐标：顶点在局部空间（米），模型视图/投影矩阵把世界坐标送到 NDC；
+ *       投影由窗口的视口宽高（米）生成，y 向上、原点左下。
  * =========================================================================== */
 #ifndef MICRO_YOUKAI_MY_RENDERER_H
 #define MICRO_YOUKAI_MY_RENDERER_H
@@ -25,11 +26,11 @@ typedef struct my_renderer my_renderer;
 typedef struct my_camera my_camera;
 typedef struct my_scene my_scene;
 
-/* 创建渲染器：要求窗口有效、GL 上下文已 current、GL >= 2.0 */
+/* 创建渲染器：要求窗口有效、GL 上下文已 current、GL >= 1.4 */
 my_renderer* my_renderer_new(my_window* window);
 void my_renderer_free(my_renderer* self);
 
-/* 一帧：begin 设置视口/投影/混合状态，end 解绑程序 */
+/* 一帧：begin 设置视口/投影/混合状态，end 关闭纹理和客户端数组 */
 int  my_renderer_begin(my_renderer* self, int clear);
 void my_renderer_end(my_renderer* self);
 

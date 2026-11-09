@@ -1607,6 +1607,7 @@ static demo_app* demo_create(void) {
 static int run_demo(int frames, const char* shot_path) {
     demo_app* app;
     int rc;
+    int i;
 
     app = demo_create();
     if (app == NULL) {
@@ -1640,6 +1641,19 @@ static int run_demo(int frames, const char* shot_path) {
             printf("  audio  : silent fallback (%s)\n",
                    my_audio_error(audio));
         }
+    }
+    {
+        int pads = my_window_gamepad_count(app->window);
+
+        printf("  gamepads : %d", pads);
+        for (i = 0; i < pads; i++) {
+            const char* name = my_window_gamepad_name(app->window, i);
+
+            if (name[0] != '\0') {
+                printf(" [%d] %s", i, name);
+            }
+        }
+        printf("\n");
     }
     printf("  scene  : start menu (root); Start replaces it with the world\n");
     printf("--- controls ---\n");
@@ -1688,6 +1702,10 @@ static void auto_check(int cond, const char* name) {
     if (!cond) {
         auto_fail++;
     }
+}
+
+static int auto_is_pot(int value) {
+    return value > 0 && (value & (value - 1)) == 0;
 }
 
 typedef struct scene_probe {
@@ -2650,6 +2668,139 @@ static int run_autotest(void) {
 
 render_probe_done:
         my_scene_destroy(render_scene);
+    }
+
+    /* ---- POT 纹理转换 ---- */
+    {
+        SDL_Surface* npot = SDL_CreateRGBSurfaceWithFormat(
+            0, 37, 19, 32, SDL_PIXELFORMAT_RGBA32);
+        my_texture* texture = NULL;
+
+        auto_check(npot != NULL, "NPOT probe surface created");
+        if (npot != NULL) {
+            SDL_FillRect(npot, NULL, SDL_MapRGBA(npot->format, 200u, 60u, 30u, 255u));
+            texture = my_texture_from_surface(npot);
+            SDL_FreeSurface(npot);
+        }
+        auto_check(texture != NULL, "NPOT surface creates a texture");
+        if (texture != NULL) {
+            int tex_w = my_texture_tex_width(texture);
+            int tex_h = my_texture_tex_height(texture);
+            my_game_obj* obj;
+
+            auto_check(auto_is_pot(tex_w) && auto_is_pot(tex_h) &&
+                       tex_w >= 37 && tex_h >= 19,
+                       "NPOT texture is padded to POT");
+            auto_check(my_texture_width(texture) == 37 &&
+                       my_texture_height(texture) == 19,
+                       "POT texture keeps original content size");
+
+            obj = my_game_obj_new("probe.pot", 1.0, 1.0);
+            auto_check(obj != NULL, "POT probe object created");
+            if (obj != NULL) {
+                my_game_obj_set_texture(obj, texture);
+                auto_check(fabs(obj->render.u1 - 37.0 / (double)tex_w) < 1e-9 &&
+                           fabs(obj->render.v1 - 19.0 / (double)tex_h) < 1e-9,
+                           "POT texture uses content UV by default");
+                my_object_destroy(&obj->base);
+            }
+            my_texture_put(texture);
+        }
+    }
+
+    /* ---- 透明布局节点不打断批次 ---- */
+    {
+        my_scene* skip_scene = my_scene_new(window, "probe.skip");
+        my_game_obj* clear = my_game_obj_new("probe.skip.clear", 1.0, 1.0);
+        my_game_obj* solid = my_game_obj_new("probe.skip.solid", 1.0, 1.0);
+        int clear_added = 0;
+        int solid_added = 0;
+        int drawn = 0;
+
+        auto_check(skip_scene != NULL && clear != NULL && solid != NULL,
+                   "transparent skip probe created");
+        if (skip_scene != NULL && clear != NULL && solid != NULL) {
+            my_game_obj_set_position(clear, my_camera_world_x(camera),
+                                     my_camera_world_y(camera));
+            my_game_obj_set_color(clear, 1.0, 1.0, 1.0, 0.0);
+            my_game_obj_set_position(solid, my_camera_world_x(camera),
+                                     my_camera_world_y(camera));
+            clear_added = my_game_obj_add_child((my_game_obj*)skip_scene, clear) == MY_OK;
+            solid_added = my_game_obj_add_child((my_game_obj*)skip_scene, solid) == MY_OK;
+            if (clear_added && solid_added) {
+                my_renderer_begin(app->renderer, 0);
+                my_renderer_begin_camera(app->renderer, camera,
+                                         0.0, 0.0, 800.0, 600.0, 0);
+                drawn = my_renderer_draw_scene(app->renderer, skip_scene);
+                my_renderer_end_camera(app->renderer);
+                my_renderer_end(app->renderer);
+                auto_check(drawn == 1 &&
+                           my_renderer_draw_calls(app->renderer) == 1,
+                           "transparent object is skipped without aborting the batch");
+            } else {
+                auto_check(0, "transparent skip probe children attached");
+            }
+        }
+        if (!clear_added && clear != NULL) {
+            my_object_destroy(&clear->base);
+        }
+        if (!solid_added && solid != NULL) {
+            my_object_destroy(&solid->base);
+        }
+        my_scene_destroy(skip_scene);
+    }
+
+    /* ---- 合成手柄事件：验证 SDL -> my_event -> my_input 链路 ---- */
+#ifdef _WIN32
+    {
+        const char* rawinput = SDL_GetHint(SDL_HINT_JOYSTICK_RAWINPUT);
+
+        auto_check(rawinput != NULL && strcmp(rawinput, "0") == 0,
+                   "RAWINPUT joystick driver disabled on Windows");
+    }
+#endif
+    {
+        SDL_Event ev;
+
+        SDL_zero(ev);
+        ev.type = SDL_CONTROLLERAXISMOTION;
+        ev.caxis.which = 0;
+        ev.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX;
+        ev.caxis.value = 32767;
+        (void)SDL_PushEvent(&ev);
+        (void)my_window_pump(window);
+        auto_check(my_input_axis(app->input, "move_x") > 0.99,
+                   "synthetic gamepad axis reaches input mapping");
+
+        SDL_zero(ev);
+        ev.type = SDL_CONTROLLERAXISMOTION;
+        ev.caxis.which = 0;
+        ev.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX;
+        ev.caxis.value = 0;
+        (void)SDL_PushEvent(&ev);
+        (void)my_window_pump(window);
+        auto_check(fabs(my_input_axis(app->input, "move_x")) < 1e-9,
+                   "synthetic gamepad axis release clears input");
+
+        SDL_zero(ev);
+        ev.type = SDL_CONTROLLERBUTTONDOWN;
+        ev.cbutton.which = 0;
+        ev.cbutton.button = SDL_CONTROLLER_BUTTON_Y;
+        ev.cbutton.state = SDL_PRESSED;
+        (void)SDL_PushEvent(&ev);
+        (void)my_window_pump(window);
+        auto_check(my_input_down(app->input, "reset") != 0,
+                   "synthetic gamepad button reaches input mapping");
+
+        SDL_zero(ev);
+        ev.type = SDL_CONTROLLERBUTTONUP;
+        ev.cbutton.which = 0;
+        ev.cbutton.button = SDL_CONTROLLER_BUTTON_Y;
+        ev.cbutton.state = SDL_RELEASED;
+        (void)SDL_PushEvent(&ev);
+        (void)my_window_pump(window);
+        auto_check(my_input_down(app->input, "reset") == 0,
+                   "synthetic gamepad button release clears input");
     }
 
     /* ---- 关闭 ---- */

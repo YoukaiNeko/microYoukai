@@ -1,9 +1,11 @@
 /* ===========================================================================
- * src/my_renderer.c —— OpenGL 2.0+ 渲染器实现
+ * src/my_renderer.c —— OpenGL 1.4+ 渲染器实现
  *
- * 只使用 OpenGL 2.0 核心功能：
- *   - GLSL 1.10（#version 110），兼容 2.0/2.1 的老驱动；
- *   - 顶点用客户端数组 + glVertexAttribPointer（不要求 VBO/VAO）；
+ * 只使用 OpenGL 1.4 核心功能：
+ *   - 固定管线：投影/模型视图矩阵 + glTexEnvi(GL_MODULATE)；
+ *   - 顶点用客户端数组（glVertexPointer/glTexCoordPointer/glColorPointer），
+ *     不要求 VBO/VAO/GLSL；
+ *   - 所有纹理都是 2 的幂（POT），由 my_texture 在加载时保证；
  *   - 对象顶点在 CPU 侧变换到世界空间，按连续纹理段合批。
  * =========================================================================== */
 #include "core/my_renderer.h"
@@ -20,31 +22,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* --------------------------------------------------------------------------
- * GL 2.0 入口点表（opengl32.dll 只导出 1.1，必须运行期加载）
- * -------------------------------------------------------------------------- */
-typedef struct my_gl2 {
-    PFNGLCREATESHADERPROC             CreateShader;
-    PFNGLSHADERSOURCEPROC             ShaderSource;
-    PFNGLCOMPILESHADERPROC            CompileShader;
-    PFNGLGETSHADERIVPROC              GetShaderiv;
-    PFNGLGETSHADERINFOLOGPROC         GetShaderInfoLog;
-    PFNGLDELETESHADERPROC             DeleteShader;
-    PFNGLCREATEPROGRAMPROC            CreateProgram;
-    PFNGLATTACHSHADERPROC             AttachShader;
-    PFNGLLINKPROGRAMPROC              LinkProgram;
-    PFNGLGETPROGRAMIVPROC             GetProgramiv;
-    PFNGLGETPROGRAMINFOLOGPROC        GetProgramInfoLog;
-    PFNGLDELETEPROGRAMPROC            DeleteProgram;
-    PFNGLUSEPROGRAMPROC               UseProgram;
-    PFNGLGETUNIFORMLOCATIONPROC       GetUniformLocation;
-    PFNGLUNIFORM1IPROC                Uniform1i;
-    PFNGLUNIFORMMATRIX4FVPROC         UniformMatrix4fv;
-    PFNGLBINDATTRIBLOCATIONPROC       BindAttribLocation;
-    PFNGLVERTEXATTRIBPOINTERPROC      VertexAttribPointer;
-    PFNGLENABLEVERTEXATTRIBARRAYPROC  EnableVertexAttribArray;
-    PFNGLDISABLEVERTEXATTRIBARRAYPROC DisableVertexAttribArray;
-} my_gl2;
+/* 个别老 glext 没有定义；值来自 OpenGL 1.2/1.3 核心。 */
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+#ifndef GL_MULTISAMPLE
+#define GL_MULTISAMPLE 0x809D
+#endif
 
 /* 排序用的临时项：z 相同就按收集顺序（稳定） */
 typedef struct my_draw_item {
@@ -71,14 +55,8 @@ static int batch_append(my_renderer* self, my_game_obj* obj);
 
 struct my_renderer {
     my_window* window;
-    my_gl2 gl;
 
-    unsigned int program;
-    int u_proj;
-    int u_view;
-    int u_tex;
-
-    unsigned int white;             /* 1x1 白纹理：无纹理对象也走同一条着色器 */
+    unsigned int white;             /* 1x1 白纹理：无纹理对象也走同一条固定管线 */
 
     my_draw_item* items;
     int item_count;
@@ -106,36 +84,9 @@ struct my_renderer {
 };
 
 /* --------------------------------------------------------------------------
- * 着色器：世界坐标 -> NDC；位置和颜色都在 CPU 侧批处理
- * -------------------------------------------------------------------------- */
-static const char* VS_SOURCE =
-    "#version 110\n"
-    "uniform mat4 u_proj;\n"
-    "uniform mat4 u_view;\n"
-    "attribute vec2 a_pos;\n"
-    "attribute vec2 a_uv;\n"
-    "attribute vec4 a_color;\n"
-    "varying vec2 v_uv;\n"
-    "varying vec4 v_color;\n"
-    "void main() {\n"
-    "    gl_Position = u_proj * (u_view * vec4(a_pos, 0.0, 1.0));\n"
-    "    v_uv = a_uv;\n"
-    "    v_color = a_color;\n"
-    "}\n";
-
-static const char* FS_SOURCE =
-    "#version 110\n"
-    "uniform sampler2D u_tex;\n"
-    "varying vec2 v_uv;\n"
-    "varying vec4 v_color;\n"
-    "void main() {\n"
-    "    gl_FragColor = texture2D(u_tex, v_uv) * v_color;\n"
-    "}\n";
-
-/* --------------------------------------------------------------------------
  * 工具
  * -------------------------------------------------------------------------- */
-static int gl_is_2_0_or_newer(const char* text) {
+static int gl_is_1_4_or_newer(const char* text) {
     int major = 0;
     int minor = 0;
 
@@ -145,7 +96,7 @@ static int gl_is_2_0_or_newer(const char* text) {
     if (sscanf(text, "%d.%d", &major, &minor) != 2) {
         return 0;
     }
-    return major >= 2;
+    return major > 1 || (major == 1 && minor >= 4);
 }
 
 static unsigned int create_white_texture(void) {
@@ -165,51 +116,13 @@ static unsigned int create_white_texture(void) {
     return id;
 }
 
-static unsigned int compile_shader(my_renderer* self, GLenum type, const char* source) {
-    unsigned int shader;
-    GLint ok = 0;
-    char log[1024];
-
-    shader = self->gl.CreateShader(type);
-    if (shader == 0) {
-        SDL_SetError("my_renderer: glCreateShader failed");
-        return 0;
-    }
-    self->gl.ShaderSource(shader, 1, &source, NULL);
-    self->gl.CompileShader(shader);
-    self->gl.GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-    if (ok == 0) {
-        log[0] = '\0';
-        self->gl.GetShaderInfoLog(shader, (GLsizei)sizeof(log), NULL, log);
-        SDL_SetError("my_renderer: shader compile failed: %s",
-                     log[0] != '\0' ? log : "(no log)");
-        self->gl.DeleteShader(shader);
-        return 0;
-    }
-    return shader;
-}
-
 /* --------------------------------------------------------------------------
  * 创建 / 销毁
  * -------------------------------------------------------------------------- */
-#define MY_GL_LOAD(field, type, proc) \
-    do { \
-        self->gl.field = (type)SDL_GL_GetProcAddress(proc); \
-        if (self->gl.field == NULL) { \
-            missing = proc; \
-            goto fail; \
-        } \
-    } while (0)
-
 my_renderer* my_renderer_new(my_window* window) {
     my_renderer* self;
-    const char* missing = NULL;
     const GLubyte* version;
     const GLubyte* renderer;
-    unsigned int vs = 0;
-    unsigned int fs = 0;
-    GLint ok = 0;
-    char log[1024];
 
     if (!my_window_valid(window)) {
         SDL_SetError("my_renderer_new: invalid window");
@@ -226,8 +139,8 @@ my_renderer* my_renderer_new(my_window* window) {
         SDL_SetError("my_renderer_new: OpenGL is not available (no GL context)");
         return NULL;
     }
-    if (!gl_is_2_0_or_newer((const char*)version)) {
-        SDL_SetError("my_renderer_new: OpenGL 2.0+ is required, but the driver "
+    if (!gl_is_1_4_or_newer((const char*)version)) {
+        SDL_SetError("my_renderer_new: OpenGL 1.4+ is required, but the driver "
                      "reports '%s' (%s). Install or update the graphics driver.",
                      (const char*)version,
                      renderer != NULL ? (const char*)renderer : "unknown");
@@ -245,98 +158,14 @@ my_renderer* my_renderer_new(my_window* window) {
         strncpy(self->renderer, (const char*)renderer, sizeof(self->renderer) - 1u);
     }
 
-    MY_GL_LOAD(CreateShader, PFNGLCREATESHADERPROC, "glCreateShader");
-    MY_GL_LOAD(ShaderSource, PFNGLSHADERSOURCEPROC, "glShaderSource");
-    MY_GL_LOAD(CompileShader, PFNGLCOMPILESHADERPROC, "glCompileShader");
-    MY_GL_LOAD(GetShaderiv, PFNGLGETSHADERIVPROC, "glGetShaderiv");
-    MY_GL_LOAD(GetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC, "glGetShaderInfoLog");
-    MY_GL_LOAD(DeleteShader, PFNGLDELETESHADERPROC, "glDeleteShader");
-    MY_GL_LOAD(CreateProgram, PFNGLCREATEPROGRAMPROC, "glCreateProgram");
-    MY_GL_LOAD(AttachShader, PFNGLATTACHSHADERPROC, "glAttachShader");
-    MY_GL_LOAD(LinkProgram, PFNGLLINKPROGRAMPROC, "glLinkProgram");
-    MY_GL_LOAD(GetProgramiv, PFNGLGETPROGRAMIVPROC, "glGetProgramiv");
-    MY_GL_LOAD(GetProgramInfoLog, PFNGLGETPROGRAMINFOLOGPROC, "glGetProgramInfoLog");
-    MY_GL_LOAD(DeleteProgram, PFNGLDELETEPROGRAMPROC, "glDeleteProgram");
-    MY_GL_LOAD(UseProgram, PFNGLUSEPROGRAMPROC, "glUseProgram");
-    MY_GL_LOAD(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC, "glGetUniformLocation");
-    MY_GL_LOAD(Uniform1i, PFNGLUNIFORM1IPROC, "glUniform1i");
-    MY_GL_LOAD(UniformMatrix4fv, PFNGLUNIFORMMATRIX4FVPROC, "glUniformMatrix4fv");
-    MY_GL_LOAD(BindAttribLocation, PFNGLBINDATTRIBLOCATIONPROC, "glBindAttribLocation");
-    MY_GL_LOAD(VertexAttribPointer, PFNGLVERTEXATTRIBPOINTERPROC, "glVertexAttribPointer");
-    MY_GL_LOAD(EnableVertexAttribArray, PFNGLENABLEVERTEXATTRIBARRAYPROC,
-               "glEnableVertexAttribArray");
-    MY_GL_LOAD(DisableVertexAttribArray, PFNGLDISABLEVERTEXATTRIBARRAYPROC,
-               "glDisableVertexAttribArray");
-
-    vs = compile_shader(self, GL_VERTEX_SHADER, VS_SOURCE);
-    if (vs == 0) {
-        goto fail;
-    }
-    fs = compile_shader(self, GL_FRAGMENT_SHADER, FS_SOURCE);
-    if (fs == 0) {
-        goto fail;
-    }
-
-    self->program = self->gl.CreateProgram();
-    if (self->program == 0) {
-        SDL_SetError("my_renderer: glCreateProgram failed");
-        goto fail;
-    }
-    self->gl.AttachShader(self->program, vs);
-    self->gl.AttachShader(self->program, fs);
-    self->gl.BindAttribLocation(self->program, 0, "a_pos");
-    self->gl.BindAttribLocation(self->program, 1, "a_uv");
-    self->gl.BindAttribLocation(self->program, 2, "a_color");
-    self->gl.LinkProgram(self->program);
-    self->gl.GetProgramiv(self->program, GL_LINK_STATUS, &ok);
-    if (ok == 0) {
-        log[0] = '\0';
-        self->gl.GetProgramInfoLog(self->program, (GLsizei)sizeof(log), NULL, log);
-        SDL_SetError("my_renderer: program link failed: %s",
-                     log[0] != '\0' ? log : "(no log)");
-        goto fail;
-    }
-
-    self->gl.DeleteShader(vs);
-    vs = 0;
-    self->gl.DeleteShader(fs);
-    fs = 0;
-
-    self->u_proj = self->gl.GetUniformLocation(self->program, "u_proj");
-    self->u_view = self->gl.GetUniformLocation(self->program, "u_view");
-    self->u_tex = self->gl.GetUniformLocation(self->program, "u_tex");
-    if (self->u_proj < 0 || self->u_view < 0 || self->u_tex < 0) {
-        SDL_SetError("my_renderer: shader is missing a uniform");
-        goto fail;
-    }
-
     self->white = create_white_texture();
     if (self->white == 0) {
         SDL_SetError("my_renderer: failed to create the white texture");
-        goto fail;
+        free(self);
+        return NULL;
     }
 
     return self;
-
-fail:
-    if (vs != 0) {
-        self->gl.DeleteShader(vs);
-    }
-    if (fs != 0) {
-        self->gl.DeleteShader(fs);
-    }
-    if (self->program != 0) {
-        self->gl.DeleteProgram(self->program);
-    }
-    if (self->white != 0) {
-        glDeleteTextures(1, &self->white);
-    }
-    if (missing != NULL) {
-        SDL_SetError("my_renderer: OpenGL 2.0 function %s is missing "
-                     "(old or incomplete graphics driver)", missing);
-    }
-    free(self);
-    return NULL;
 }
 
 void my_renderer_free(my_renderer* self) {
@@ -345,9 +174,6 @@ void my_renderer_free(my_renderer* self) {
     }
     if (my_window_valid(self->window)) {
         (void)my_window_make_current(self->window);
-    }
-    if (self->program != 0) {
-        self->gl.DeleteProgram(self->program);
     }
     if (self->white != 0) {
         glDeleteTextures(1, &self->white);
@@ -360,17 +186,6 @@ void my_renderer_free(my_renderer* self) {
 /* --------------------------------------------------------------------------
  * 矩阵上传
  * -------------------------------------------------------------------------- */
-static void upload_identity_view(my_renderer* self) {
-    static const float identity[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f
-    };
-
-    self->gl.UniformMatrix4fv(self->u_view, 1, GL_FALSE, identity);
-}
-
 static void upload_window_projection(my_renderer* self) {
     float vw = (float)self->window->view_width;
     float vh = (float)my_window_view_height(self->window);
@@ -383,13 +198,17 @@ static void upload_window_projection(my_renderer* self) {
     proj[12] = -1.0f;
     proj[13] = -1.0f;
     proj[15] = 1.0f;
-    self->gl.UniformMatrix4fv(self->u_proj, 1, GL_FALSE, proj);
+
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrixf(proj);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
 }
 
 /* 相机投影：view 坐标以相机中心为原点，范围是
  *   [-visible_width/2, +visible_width/2] x [-view_height/2, +view_height/2]
  * 所以 proj 里没有平移项。 */
-static void upload_camera_projection(my_renderer* self, my_camera* camera,
+static void upload_camera_projection(my_camera* camera,
                                      int pixel_w, int pixel_h) {
     float visible_h = (float)my_camera_view_height(camera);
     float visible_w = visible_h * (float)pixel_w / (float)pixel_h;
@@ -400,10 +219,13 @@ static void upload_camera_projection(my_renderer* self, my_camera* camera,
     proj[5] = 2.0f / visible_h;
     proj[10] = 1.0f;
     proj[15] = 1.0f;
-    self->gl.UniformMatrix4fv(self->u_proj, 1, GL_FALSE, proj);
+
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrixf(proj);
+    glMatrixMode(GL_MODELVIEW);
 }
 
-static void upload_camera_view(my_renderer* self, my_camera* camera) {
+static void upload_camera_view(my_camera* camera) {
     my_mat2x3 view;
     float transform[16];
 
@@ -417,7 +239,9 @@ static void upload_camera_view(my_renderer* self, my_camera* camera) {
     transform[12] = (float)view.e;
     transform[13] = (float)view.f;
     transform[15] = 1.0f;
-    self->gl.UniformMatrix4fv(self->u_view, 1, GL_FALSE, transform);
+
+    glMatrixMode(GL_MODELVIEW);
+    glLoadMatrixf(transform);
 }
 
 /* --------------------------------------------------------------------------
@@ -435,14 +259,17 @@ int my_renderer_begin(my_renderer* self, int clear) {
     glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_ALPHA_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_MULTISAMPLE);       /* 有 MSAA 缓冲时平滑几何边缘 */
 
-    self->gl.UseProgram(self->program);
-    self->gl.Uniform1i(self->u_tex, 0);
+    glEnable(GL_TEXTURE_2D);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glShadeModel(GL_SMOOTH);
+    glBindTexture(GL_TEXTURE_2D, self->white);
     upload_window_projection(self);
-    upload_identity_view(self);
 
     self->objects = 0;
     self->calls = 0;
@@ -465,10 +292,10 @@ void my_renderer_end(my_renderer* self) {
     batch_flush(self, GL_TRIANGLES);
     self->cull_enabled = 0;
     glDisable(GL_SCISSOR_TEST);
-    self->gl.DisableVertexAttribArray(0);
-    self->gl.DisableVertexAttribArray(1);
-    self->gl.DisableVertexAttribArray(2);
-    self->gl.UseProgram(0);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisable(GL_TEXTURE_2D);
 }
 
 /* --------------------------------------------------------------------------
@@ -528,8 +355,8 @@ int my_renderer_begin_camera(my_renderer* self, my_camera* camera,
         glClear(GL_COLOR_BUFFER_BIT);
     }
 
-    upload_camera_projection(self, camera, vw, vh);
-    upload_camera_view(self, camera);
+    upload_camera_projection(camera, vw, vh);
+    upload_camera_view(camera);
 
     {
         my_mat2x3 camera_world;
@@ -565,7 +392,6 @@ void my_renderer_end_camera(my_renderer* self) {
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
     upload_window_projection(self);
-    upload_identity_view(self);
 }
 
 int my_renderer_draw_scene(my_renderer* self, my_scene* scene) {
@@ -600,7 +426,6 @@ int my_renderer_draw_ui(my_renderer* self, my_game_obj* ui_root) {
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
     upload_window_projection(self);
-    upload_identity_view(self);
     return draw_subtree(self, ui_root, 0);
 }
 
@@ -634,23 +459,22 @@ static void batch_flush(my_renderer* self, GLenum mode) {
     if (self->vert_count <= 0) {
         return;
     }
-    glBindTexture(GL_TEXTURE_2D, self->batch_texture);
-    self->gl.EnableVertexAttribArray(0);
-    self->gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE,
-                                 (GLsizei)sizeof(my_batch_vertex),
-                                 &self->verts[0].x);
-    self->gl.EnableVertexAttribArray(1);
-    self->gl.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE,
-                                 (GLsizei)sizeof(my_batch_vertex),
-                                 &self->verts[0].u);
-    self->gl.EnableVertexAttribArray(2);
-    self->gl.VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE,
-                                 (GLsizei)sizeof(my_batch_vertex),
-                                 &self->verts[0].r);
+    glBindTexture(GL_TEXTURE_2D, self->batch_texture != 0
+                                     ? self->batch_texture
+                                     : self->white);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glVertexPointer(2, GL_FLOAT, (GLsizei)sizeof(my_batch_vertex),
+                    &self->verts[0].x);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glTexCoordPointer(2, GL_FLOAT, (GLsizei)sizeof(my_batch_vertex),
+                      &self->verts[0].u);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glColorPointer(4, GL_FLOAT, (GLsizei)sizeof(my_batch_vertex),
+                   &self->verts[0].r);
     glDrawArrays(mode, 0, self->vert_count);
-    self->gl.DisableVertexAttribArray(0);
-    self->gl.DisableVertexAttribArray(1);
-    self->gl.DisableVertexAttribArray(2);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisableClientState(GL_COLOR_ARRAY);
     self->calls++;
     self->vert_count = 0;
     self->batch_texture = 0;
@@ -668,6 +492,7 @@ static void batch_vertex(my_batch_vertex* v, double x, double y,
     v->a = (float)props->a;
 }
 
+/* 返回 1 = 已加入批次，0 = 按条件跳过，-1 = 内存不足。 */
 static int batch_append(my_renderer* self, my_game_obj* obj) {
     my_mat2x3 world;
     my_render_props* props;
@@ -705,7 +530,7 @@ static int batch_append(my_renderer* self, my_game_obj* obj) {
         batch_flush(self, GL_TRIANGLES);
     }
     if (!batch_reserve(self, 6)) {
-        return 0;
+        return -1;
     }
 
     x0 = -obj->anchor_x * obj->width;
@@ -752,11 +577,14 @@ static int batch_append(my_renderer* self, my_game_obj* obj) {
 }
 
 void my_renderer_draw_object(my_renderer* self, my_game_obj* obj) {
+    int appended;
+
     if (self == NULL || !my_game_obj_valid(obj)) {
         return;
     }
     batch_flush(self, GL_TRIANGLES);
-    if (batch_append(self, obj)) {
+    appended = batch_append(self, obj);
+    if (appended > 0) {
         batch_flush(self, GL_TRIANGLES);
     }
 }
@@ -937,11 +765,15 @@ static int draw_subtree(my_renderer* self, my_game_obj* root, int include_self) 
         qsort(self->items, (size_t)count, sizeof(self->items[0]), compare_items);
     }
     for (i = 0; i < count; i++) {
-        if (!batch_append(self, self->items[i].obj)) {
+        int appended = batch_append(self, self->items[i].obj);
+
+        if (appended < 0) {
             batch_flush(self, GL_TRIANGLES);
             return -MY_ENOMEM;
         }
-        drawn++;
+        if (appended > 0) {
+            drawn++;
+        }
     }
     batch_flush(self, GL_TRIANGLES);
     return drawn;

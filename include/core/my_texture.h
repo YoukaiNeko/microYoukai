@@ -9,7 +9,10 @@
  * 加载约定：
  *   - PNG（SDL_image）先转换为 RGBA32，再上下翻转后上传；因此 GL 纹理的
  *     v=0 对应图片底部，与世界坐标 y 向上的约定一致；
- *   - 非 2 次幂尺寸在 OpenGL 2.0+ 是合法的（只用 CLAMP + LINEAR）。
+ *   - 所有 GL 纹理都是 2 的幂（POT）。非 2 次幂的图片会放在透明的 POT
+ *     画布左下角，不缩放原图像素；width/height 保留原始内容尺寸，
+ *     tex_width/tex_height 是实际 GL 纹理尺寸；
+ *   - my_game_obj_set_texture 会把默认 UV 设为内容矩形，避免显示透明留白。
  * =========================================================================== */
 #ifndef MICRO_YOUKAI_MY_TEXTURE_H
 #define MICRO_YOUKAI_MY_TEXTURE_H
@@ -26,8 +29,10 @@ struct SDL_Surface;
 struct my_texture {
     my_object base;                 /* R1：首成员 */
     unsigned int id;                /* GL 纹理名；0 = 无效 */
-    int width;                      /* 像素 */
-    int height;                     /* 像素 */
+    int width;                      /* 内容像素宽（原图） */
+    int height;                     /* 内容像素高（原图） */
+    int tex_width;                  /* GL 纹理宽，2 的幂 */
+    int tex_height;                 /* GL 纹理高，2 的幂 */
     uint32_t magic;
 };
 
@@ -43,7 +48,9 @@ void my_texture_put(my_texture* self);
 
 int my_texture_valid(const my_texture* self);
 unsigned int my_texture_id(const my_texture* self);
-int my_texture_width(const my_texture* self);
-int my_texture_height(const my_texture* self);
+int my_texture_width(const my_texture* self);      /* 内容宽 */
+int my_texture_height(const my_texture* self);     /* 内容高 */
+int my_texture_tex_width(const my_texture* self);  /* POT 纹理宽 */
+int my_texture_tex_height(const my_texture* self); /* POT 纹理高 */
 
 #endif /* MICRO_YOUKAI_MY_TEXTURE_H */

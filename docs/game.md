@@ -1,6 +1,6 @@
 # my_game：高层应用运行时
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Status: alpha
 
 `my_game` 统一管理以下运行时职责：
@@ -105,7 +105,7 @@ my_input + while (...) { ... }`，业务侧不再接触主循环、viewport、�
 | 对象 | 访问函数 | 说明 |
 |---|---|---|
 | `my_window` | `my_game_window` | 像素窗口 + GL 上下文 |
-| `my_renderer` | `my_game_renderer` | OpenGL 2.0 / GLSL 1.10 |
+| `my_renderer` | `my_game_renderer` | OpenGL 1.4 固定管线 |
 | `my_scene` | `my_game_scene` | 栈底根场景；`my_game_top_scene` 是栈顶 |
 | `my_camera` | `my_game_camera` | 正交相机；初始中心是默认视口中心，可见高度=窗口高度 |
 | `my_input` | `my_game_input` | 已挂接到窗口事件链，可直接绑定动作 |

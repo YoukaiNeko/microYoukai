@@ -1,6 +1,6 @@
 # my_object 使用指南
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Status: alpha
 
 `my_object` 是 microYoukai 的根对象，提供名称、引用计数、父子树与行为表。
@@ -605,7 +605,7 @@ make demo                 # 或者只编 Debug demo
 
 ## 10. 当前边界（尚未实现）
 
-- **渲染器缺失**：纹理上传、z 排序、anchor 的实际作用、正交投影缓存都还没有；演示用的是固定管线的 `glOrtho` + 立即模式。
+- **渲染器只支持固定管线**：没有自定义着色器、FBO 或可替换渲染管线；纹理必须是 POT，非 2 次幂图片由 `my_texture` 转换。
 - **单线程**：引用计数不是原子操作，不得在其他线程调用 `get` 或 `put`。
 - **没有对象注册表**：不能按名字全局查找对象，`name` 目前只用于日志。
 - **`flags`、`pick_version` 与 `ref.count` 是内部字段**：外部不要直接读写。

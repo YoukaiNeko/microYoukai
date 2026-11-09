@@ -11,6 +11,7 @@
 
 #include <SDL2/SDL_opengl.h>
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -113,9 +114,93 @@ static int gamepad_open(my_window* self, int device_index) {
     return slot;
 }
 
+/* 仅用于 Windows 的 Xbox 兼容手柄兜底映射。 */
+#ifdef _WIN32
+static int text_contains_ci(const char* text, const char* needle) {
+    size_t len;
+
+    if (text == NULL || needle == NULL) {
+        return 0;
+    }
+    len = strlen(needle);
+    if (len == 0u) {
+        return 1;
+    }
+    for (; *text != '\0'; text++) {
+        if (SDL_strncasecmp(text, needle, len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
+/* SDL 2.0.22 自带的映射表未必包含第三方 Xbox 兼容手柄。对没有映射、
+ * 但名字明显是 Xbox 系列的设备，补一个标准 DirectInput 布局的映射。
+ * 只映射演示和常用玩法需要的左摇杆、面键、肩键、D-pad、Start/Back。 */
+static void gamepad_add_xbox_fallback_mapping(int device_index) {
+#ifdef _WIN32
+    SDL_JoystickGUID guid;
+    char guid_text[33];
+    char mapping[512];
+    const char* name;
+
+    name = SDL_JoystickNameForIndex(device_index);
+    if (!text_contains_ci(name, "xbox") &&
+        !text_contains_ci(name, "xinput") &&
+        !text_contains_ci(name, "x-box") &&
+        !text_contains_ci(name, "360")) {
+        return;
+    }
+
+    guid = SDL_JoystickGetDeviceGUID(device_index);
+    SDL_JoystickGetGUIDString(guid, guid_text, (int)sizeof(guid_text));
+    (void)snprintf(mapping, sizeof(mapping),
+                   "%s,Xbox Compatible,a:b0,b:b1,back:b6,start:b7,x:b2,y:b3,"
+                   "leftshoulder:b4,rightshoulder:b5,leftstick:b8,"
+                   "rightstick:b9,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,"
+                   "dpright:h0.2,leftx:a0,lefty:a1,platform:Windows,",
+                   guid_text);
+    if (SDL_GameControllerAddMapping(mapping) >= 0) {
+        SDL_Log("microYoukai: added Xbox fallback mapping for '%s'", name);
+    }
+#else
+    (void)device_index;
+#endif
+}
+
+/* 先尝试 SDL 映射；没有映射的 Xbox 兼容手柄补一个兜底映射后再试。 */
+static int window_gamepads_open_device(my_window* self, int device_index) {
+    if (!SDL_IsGameController(device_index)) {
+        gamepad_add_xbox_fallback_mapping(device_index);
+    }
+    if (!SDL_IsGameController(device_index)) {
+        return -1;
+    }
+    return gamepad_open(self, device_index);
+}
+
+static void window_gamepads_load_mapping_file(void) {
+    FILE* file = fopen("gamecontrollerdb.txt", "rb");
+
+    if (file == NULL) {
+        return;
+    }
+    fclose(file);
+    (void)SDL_GameControllerAddMappingsFromFile("gamecontrollerdb.txt");
+}
+
 static void window_gamepads_init(my_window* self) {
     int i;
     int count;
+
+#ifdef _WIN32
+    /* SDL 2.0.22 默认启用 RAWINPUT 手柄驱动；该驱动在 Windows XP 上
+     * 无法枚举设备（SDL issue #6400），而本引擎最多支持 4 个手柄，
+     * 不需要 RAWINPUT。固定关闭，强制走 DirectInput/XInput。 */
+    (void)SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_RAWINPUT, "0",
+                                  SDL_HINT_OVERRIDE);
+#endif
 
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
         self->gamepads_ready = 0;
@@ -123,12 +208,11 @@ static void window_gamepads_init(my_window* self) {
     }
     self->gamepads_ready = 1;
     SDL_GameControllerEventState(SDL_ENABLE);
+    window_gamepads_load_mapping_file();
 
     count = SDL_NumJoysticks();
     for (i = 0; i < count; i++) {
-        if (SDL_IsGameController(i)) {
-            (void)gamepad_open(self, i);
-        }
+        (void)window_gamepads_open_device(self, i);
     }
 }
 
@@ -146,6 +230,21 @@ static void window_gamepads_free(my_window* self) {
         SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
         self->gamepads_ready = 0;
     }
+}
+
+int my_window_gamepad_count(const my_window* self) {
+    return my_window_valid(self) ? self->gamepad_count : 0;
+}
+
+const char* my_window_gamepad_name(const my_window* self, int slot) {
+    const char* name;
+
+    if (!my_window_valid(self) || slot < 0 ||
+        slot >= MY_WINDOW_MAX_GAMEPADS || self->gamepads[slot] == NULL) {
+        return "";
+    }
+    name = SDL_GameControllerName(self->gamepads[slot]);
+    return name != NULL ? name : "";
 }
 
 /* --------------------------------------------------------------------------
@@ -491,6 +590,27 @@ int my_window_pump(my_window* self) {
                 event_begin(&ev, self, MY_EV_GAMEPAD_ADDED);
                 ev.gamepad = slot;
                 my_dispatcher_push(&self->input, &ev);
+            }
+            break;
+        }
+
+        case SDL_JOYDEVICEADDED: {
+            int index = (int)e.jdevice.which;
+
+            /* 已识别的控制器走 SDL_CONTROLLERDEVICEADDED，避免重复打开。
+             * 只在这里处理“原本不是 GameController”的 Xbox 兼容设备。 */
+            if (!SDL_IsGameController(index)) {
+                int slot;
+
+                gamepad_add_xbox_fallback_mapping(index);
+                if (SDL_IsGameController(index)) {
+                    slot = gamepad_open(self, index);
+                    if (slot >= 0) {
+                        event_begin(&ev, self, MY_EV_GAMEPAD_ADDED);
+                        ev.gamepad = slot;
+                        my_dispatcher_push(&self->input, &ev);
+                    }
+                }
             }
             break;
         }

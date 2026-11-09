@@ -1,6 +1,6 @@
 # 场景栈：根场景、模态层与叠加层
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Status: alpha
 
 `my_scene` 是独立的虚拟世界根。场景栈是 `my_game` 在其上提供的生命周期

@@ -1,6 +1,6 @@
 # 事件与输入
 
-> Version: alpha4.1
+> Version: alpha4.2
 > Status: alpha
 
 本文对应以下模块：
@@ -238,8 +238,16 @@ int hit  = my_input_pressed(in, "jump");
 - SDL 的左摇杆 Y 向上是 `-1`，世界坐标向上是 `+1`，所以 `move_y` 绑定
   时 `invert=1`；
 - 扳机轴也是 `-1..1`（SDL 2.0.22 的 `TRIGGERLEFT/RIGHT`）；
-- 自定义映射可以在 `my_window_new` 之前调用
-  `SDL_GameControllerAddMappingsFromFile()`；引擎本身不加载映射数据库；
+- Windows 上引擎固定设置 `SDL_HINT_JOYSTICK_RAWINPUT=0`。SDL 2.0.22 的
+  RAWINPUT 手柄驱动在 Windows XP 上无法枚举设备（SDL issue #6400），而
+  引擎最多支持 4 个手柄，不需要 RAWINPUT；关闭后走 DirectInput/XInput；
+- 引擎会尝试加载当前目录下的 `gamecontrollerdb.txt`；
+- 名称含 Xbox/XInput/360 且 SDL 没有映射的设备，会补一个标准 DirectInput
+  布局的兜底映射（左摇杆、面键、肩键、D-pad、Start/Back）；更完整的映射可放到
+  `gamecontrollerdb.txt`，或在 `my_window_new` 前调用
+  `SDL_GameControllerAddMappingsFromFile()`；
+- `my_window_gamepad_count()` / `my_window_gamepad_name()` 可查询实际打开的
+  设备和名称；
 - 震动/触摸板/陀螺仪没有封装。
 
 ## 8. Demo（默认运行）
@@ -261,7 +269,7 @@ int hit  = my_input_pressed(in, "jump");
 test\demo\bin\Debug\microYoukai.exe --autotest
 ```
 
-用 `SDL_PushEvent` 注入鼠标/键盘事件，覆盖：
+用 `SDL_PushEvent` 注入鼠标/键盘/手柄事件，覆盖：
 
 - 场景生命周期：enter/update/pause/resume/leave、幂等、暂停跳过 update；
 - 非法 push/pop、NORMAL 模式、重复 push、替换活动根；
@@ -271,6 +279,8 @@ test\demo\bin\Debug\microYoukai.exe --autotest
 - additive 并行 update、输入从栈顶向下、消费后停止；
 - F3/ESC 真实按键路径、暂停菜单按钮、`Main Menu` 全栈替换；
 - 玩家移动、相机跟随、场景重启、截图；
+- 合成手柄轴/按钮事件进入 `my_input`，释放后状态清零；
+- Windows 构建确认 RAWINPUT 手柄驱动已关闭；
 - 窗口事件无丢弃。
 
 截图：`obj/scene-menu.png`、`scene-world.png`、`scene-modal.png`、
