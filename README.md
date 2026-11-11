@@ -1,6 +1,6 @@
 # microYoukai
 
-> Version: alpha4.2
+> Version: alpha4.3
 > Status: alpha
 > Target: Windows XP+ / POSIX
 
@@ -84,7 +84,7 @@ SDL2 与 OpenGL 1.4+。引擎以显式生命周期、引用计数和表驱动行
 #include "microYoukai.h"
 
 printf("%s (%#x)\n", my_version_string(), my_version_number());
-/* alpha4.2 (0x40200) */
+/* alpha4.3 (0x40300) */
 ```
 
 ## 最小程序
@@ -203,9 +203,24 @@ make demo            # 构建库 + Debug demo
 Windows 上 demo 构建后会将运行期 DLL 复制到 `test/demo/bin/Debug` /
 `test/demo/bin/Release`，可直接运行。
 
+构建输出就是普通的一个 exe 和运行期 DLL，没有额外的软件渲染目录：
+
+```text
+test/demo/bin/Debug/
+├── microYoukai.exe
+├── SDL2.dll
+├── SDL2_image.dll
+├── SDL2_ttf.dll
+├── SDL2_mixer.dll
+└── ...
+```
+
+引擎只创建系统 OpenGL 上下文，不使用探针进程、不切换 GL 库，也不内置 Mesa
+路径。需要软件渲染时，由部署者按后文的方法提供 DLL 或设置 Mesa 环境变量。
+
 ### 质量门禁
 
-alpha4.2 的提交前检查：
+alpha4.3 的提交前检查：
 
 ```bat
 win32sdk\MinGW\bin\mingw32-make.exe clean
@@ -238,7 +253,12 @@ win32sdk\MinGW\bin\mingw32-make.exe selftest
 -lSDL2_mixer -lopengl32 ...
 ```
 
-`test/demo/Makefile` 是完整的链接示例，包含 MinGW/SDL2 路径和 XP 子系统设置。
+POSIX 上把 `-lopengl32` 换成 `-lGL`。`test/demo/Makefile` 是完整示例，包含
+MinGW/SDL2 路径和 XP 子系统设置。
+
+Windows 的导入表按名字查找 `opengl32.dll`，应用程序目录优先于系统目录，因此
+把 Mesa 的 `opengl32.dll` 放到 exe 旁边即可覆盖系统实现；不需要改链接参数或
+增加引擎开关。详见“软件渲染（由部署者选择）”。
 
 ## 运行
 
@@ -265,10 +285,41 @@ Demo 操作：
 | `Q` / `E` | 相机滚转 |
 | 暂停菜单 | Resume / Main Menu / Quit |
 
-**OpenGL 1.4+ 是硬要求**。只有 1.1（Windows 自带的 GDI Generic）时渲染器会
-失败，Demo 初始化失败并显示具体驱动错误。Windows XP 需要显卡厂商的 XP 驱动。
-所有纹理必须是 2 的幂；`my_texture` 会把非 2 次幂图片放进透明的 POT 画布，
-默认 UV 只覆盖内容区域。
+**硬件路径要求 OpenGL 1.4+**。只有 1.1（Windows 自带的 GDI Generic）时，
+`my_window_new` 创建上下文后会检查 `GL_VERSION` 并返回 `NULL`，不会自动回退。
+Windows XP 仍建议安装显卡厂商的 XP 驱动以走硬件路径。所有纹理必须是 2 的幂；
+`my_texture` 会把非 2 次幂图片放进透明的 POT 画布，默认 UV 只覆盖内容区域。
+
+### 软件渲染（由部署者选择）
+
+引擎代码不包含软件渲染分支，也不规定 DLL 位置。需要时用操作系统的动态库
+加载机制替换 OpenGL 实现：
+
+**Windows**：把 Mesa 的 `opengl32.dll` 和它的依赖 `dxtn.dll` 放到
+`microYoukai.exe` 同一目录。Windows 加载器优先使用应用程序目录，因此 exe
+原本的 `opengl32.dll` 导入会解析到 Mesa，不需要环境变量或命令行参数。删除
+这两个 DLL 就恢复系统显卡驱动。注意 32 位程序必须使用 32 位 Mesa；仓库不再
+附带 Mesa，可使用发行包或自行编译的版本。
+
+```text
+test/demo/bin/Debug/
+├── microYoukai.exe
+├── opengl32.dll     Mesa llvmpipe（手动放入）
+└── dxtn.dll         Mesa 依赖（手动放入）
+```
+
+**Linux / 其他 Mesa 平台**：程序正常链接 `libGL`，运行时让 Mesa 选择软件
+驱动即可：
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 ./microYoukai
+# 或
+MESA_LOADER_DRIVER_OVERRIDE=llvmpipe ./microYoukai
+```
+
+也可以把自编译的 Mesa 放进 `LD_LIBRARY_PATH`。这些都由用户或打包者控制，
+引擎不读取任何相关环境变量。软件路径只保证可运行，llvmpipe 的帧率会明显
+低于显卡驱动，不要用它做性能基准。
 
 Windows 上引擎关闭了 SDL 2.0.22 默认启用的 RAWINPUT 手柄驱动（该驱动在
 Windows XP 上无法枚举设备），改用 DirectInput/XInput。Demo 启动日志会打印
@@ -286,8 +337,8 @@ microYoukai/
 │   ├── core/         my_object / 窗口 / 渲染 / 场景 / 相机 / 音频 / 事件 / 输入 ...
 │   └── game/         世界控件 / 像素 UI / my_camera_view / my_game
 ├── src/              引擎实现（编译进静态库，不含 main）
-├── test/demo/        独立 demo 子项目：main.c + Makefile + README
-│   └── bin/          demo 可执行文件与运行期 DLL（按 Debug/Release 分目录）
+├── test/demo/        独立 demo 子项目：入口 / 场景 / 自动测试 / 自检
+│   └── bin/          demo 可执行文件与运行期 DLL
 ├── docs/             README / game / scene / api / audio / camera / object / events / style / testing / versioning
 ├── CHANGELOG.md      版本变更记录
 ├── win32sdk/         内置 MinGW 与 SDL2/SDL2_image/ttf/mixer/gettext
@@ -316,7 +367,7 @@ microYoukai/
 | [docs/my_object.md](docs/my_object.md) | `my_object` 的设计约束、生命周期状态机与内核对照 |
 | [docs/events.md](docs/events.md) | 事件与输入的分层、派发规则、通知链与测试覆盖 |
 | [docs/testing.md](docs/testing.md) | 构建矩阵、测试分层、质量门禁与截图约定 |
-| [docs/versioning.md](docs/versioning.md) | 版本号、兼容性策略与 alpha4.2 状态 |
+| [docs/versioning.md](docs/versioning.md) | 版本号、兼容性策略与 alpha4.3 状态 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [test/demo/README.md](test/demo/README.md) | demo 子项目的构建、链接方式与操作说明 |
 
@@ -388,7 +439,7 @@ int main(int argc, char* argv[])
 
 ## 状态与边界
 
-alpha4.2 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正交相机、纹理、
+alpha4.3 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正交相机、纹理、
 音频、事件捕获/目标/冒泡、键盘/鼠标/手柄输入、拾取缓存、TTF 屏幕文字、
 像素 UI 以及世界空间控件。
 
@@ -397,6 +448,8 @@ alpha4.2 覆盖可运行的 2D 游戏闭环：窗口、渲染、场景栈与正�
 - 单窗口、单线程、单音频设备；
 - 渲染器使用 OpenGL 1.4 固定管线，没有自定义着色器、VBO/VAO 或可替换管线；
   所有纹理必须是 POT，非 2 次幂图片在加载时转换；
+- 引擎不内置软件渲染回退；系统只有 OpenGL 1.1 时 `my_window_new` 返回
+  `NULL`，需要软件渲染的用户自行把 Mesa `opengl32.dll` 放到 exe 旁；
 - 每个对象先变换到世界空间，再按连续纹理段合批；多纹理交错时仍会拆成多个
   批次，没有纹理图集和实例化；
 - 相机 pass 会按包围圆裁剪屏幕外对象；没有空间分区或层级裁剪；

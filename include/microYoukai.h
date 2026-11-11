@@ -1,7 +1,7 @@
 /* ===========================================================================
  * include/microYoukai.h - microYoukai 统一入口
  *
- * Version: alpha4.2
+ * Version: alpha4.3
  *
  * 用法：
  *   #include "microYoukai.h"

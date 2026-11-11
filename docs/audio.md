@@ -1,6 +1,6 @@
 # my_audio：音频子系统
 
-> Version: alpha4.2
+> Version: alpha4.3
 > Status: alpha
 > Backend: SDL2_mixer 2.0.4
 

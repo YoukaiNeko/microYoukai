@@ -1,6 +1,6 @@
 # microYoukai 文档索引
 
-本目录包含 alpha4.2 的用户文档、API 参考和工程规范。文档面向四类读者：
+本目录包含 alpha4.3 的用户文档、API 参考和工程规范。文档面向四类读者：
 
 | 读者 | 建议入口 |
 |---|---|
@@ -24,19 +24,19 @@
 | [my_object.md](my_object.md) | 设计说明 | 对象模型、引用计数、场景树、与 Linux 内核概念的对应 |
 | [events.md](events.md) | 设计说明 | 事件分层、捕获/目标/冒泡、通知链、输入焦点 |
 | [testing.md](testing.md) | 工程规范 | 构建矩阵、测试分层、质量门禁、截图约定 |
-| [versioning.md](versioning.md) | 工程规范 | 版本号规则、兼容性策略、alpha4.2 状态 |
+| [versioning.md](versioning.md) | 工程规范 | 版本号规则、兼容性策略、alpha4.3 状态 |
 | [style.md](style.md) | 工程规范 | 注释、API 命名、所有权与 Markdown 编写规范 |
 | [CHANGELOG.md](../CHANGELOG.md) | 变更记录 | 版本历史、已修复问题与计划项 |
 
 ## 版本
 
-当前版本：`alpha4.2`。
+当前版本：`alpha4.3`。
 
 版本宏与函数位于 [`include/core/my_version.h`](../include/core/my_version.h)：
 
 ```c
-MY_VERSION_STRING   /* "alpha4.2" */
-MY_VERSION_NUMBER   /* 0x00040200 */
+MY_VERSION_STRING   /* "alpha4.3" */
+MY_VERSION_NUMBER   /* 0x00040300 */
 my_version_string()
 my_version_number()
 ```
@@ -55,10 +55,11 @@ my_version_number()
 
 ## 文档状态
 
-alpha4.2 文档覆盖：
+alpha4.3 文档覆盖：
 
 - 公共对象、场景、相机、事件、输入、纹理、音频、字体、UI 与运行时；
 - OpenGL 1.4 固定管线、POT 纹理转换与默认内容 UV；
+- 系统 OpenGL 1.4+ 要求，以及由部署者手动选择 Mesa 软件渲染的方式；
 - 场景栈生命周期与 modal/additive 规则；
 - 音频设备、资源、通道、音乐、音量总线与静音降级；
 - 对象数量、draw call、拾取缓存与内存的实测性能评估；

@@ -358,6 +358,17 @@ static int window_try_create(my_window* self, const char* title,
     return 1;
 }
 
+static int window_gl_version_ok(void) {
+    const char* text = (const char*)glGetString(GL_VERSION);
+    int major = 0;
+    int minor = 0;
+
+    if (text == NULL || sscanf(text, "%d.%d", &major, &minor) != 2) {
+        return 0;
+    }
+    return major > 1 || (major == 1 && minor >= 4);
+}
+
 my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
     static const int sample_attempts[] = { 4, 2, 0 };
     my_window* self;
@@ -396,6 +407,14 @@ my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
     if (!created) {
         free(self);
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        return NULL;
+    }
+    if (!window_gl_version_ok()) {
+        SDL_GL_DeleteContext(self->gl);
+        SDL_DestroyWindow(self->window);
+        free(self);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        SDL_SetError("my_window_new: OpenGL 1.4 or newer is required");
         return NULL;
     }
 

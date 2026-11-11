@@ -1,6 +1,6 @@
 # my_game：高层应用运行时
 
-> Version: alpha4.2
+> Version: alpha4.3
 > Status: alpha
 
 `my_game` 统一管理以下运行时职责：

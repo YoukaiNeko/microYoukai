@@ -94,6 +94,20 @@
 		<Unit filename="test/demo/main.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="test/demo/demo.h" />
+		<Unit filename="test/demo/demo_internal.h" />
+		<Unit filename="test/demo/demo_app.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="test/demo/demo_autotest.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="test/demo/demo_selftest.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="test/demo/demo_util.c">
+			<Option compilerVar="CC" />
+		</Unit>
 		<Unit filename="src/my_version.c">
 			<Option compilerVar="CC" />
 		</Unit>

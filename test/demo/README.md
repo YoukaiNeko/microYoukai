@@ -1,6 +1,6 @@
 # microYoukai demo
 
-> Version: alpha4.2
+> Version: alpha4.3
 > Status: alpha
 
 This subproject is a normal consumer of the engine. It does **not** compile the
@@ -32,11 +32,42 @@ win32sdk\MinGW\bin\mingw32-make.exe -C test\demo debug
 ```
 
 The demo Makefile rebuilds the parent library first (incrementally), then
-compiles `main.c` and links it against the archive and the SDL2 libraries.
-The executable and its runtime DLLs stay inside this subproject:
+compiles the demo units and links them against the archive, the SDL2 libraries
+and OpenGL. The executable and its runtime DLLs stay inside this subproject:
 `test/demo/bin/Debug` and `test/demo/bin/Release`.
 
-POSIX:
+The demo is split into:
+
+| File | Responsibility |
+|---|---|
+| `main.c` | command-line parsing |
+| `demo_app.c` | scene stack, UI, audio, frame loop |
+| `demo_autotest.c` | synthetic-event and subsystem tests |
+| `demo_selftest.c` | SDL/GL/image/font/audio smoke test |
+| `demo_util.c` | font lookup and in-memory WAV generation |
+
+There is no software-rendering directory and no second executable. The engine
+creates the system OpenGL context and requires OpenGL 1.4+. If the machine only
+has GDI Generic 1.1 and needs software rendering, provide Mesa yourself:
+
+```text
+test\demo\bin\Debug\
+├── microYoukai.exe
+├── opengl32.dll     copy from Mesa
+└── dxtn.dll         Mesa dependency
+```
+
+Windows resolves `opengl32.dll` from the application directory first, so the
+normal import uses this file. Delete both DLLs to return to the system driver.
+There is no engine flag, environment variable or rebuild step on Windows.
+
+POSIX users can select Mesa at run time instead:
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 ./test/demo/bin/Debug/microYoukai
+```
+
+POSIX build:
 
 ```sh
 make demo

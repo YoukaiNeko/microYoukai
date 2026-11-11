@@ -12,8 +12,7 @@
 #   make clean       remove this subproject's objects and demo binaries
 #
 # `debug` / `release` first rebuild the parent library (incrementally), then
-# compile and link only the demo entry point. This keeps the subproject usable
-# on its own:
+# compile and link the demo units. This keeps the subproject usable on its own:
 #   mingw32-make -C test/demo debug
 # =============================================================================
 
@@ -33,7 +32,7 @@ ifeq ($(filter $(PLATFORM),windows posix),)
   $(error unsupported PLATFORM '$(PLATFORM)': use PLATFORM=windows or PLATFORM=posix)
 endif
 
-SRC    := main.c
+SRC    := main.c demo_app.c demo_autotest.c demo_selftest.c demo_util.c
 OBJDIR := obj
 INCDIR := $(ROOT)/include
 LIBDIR := $(ROOT)/lib
@@ -81,7 +80,7 @@ ifeq ($(PLATFORM),windows)
              -L$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/lib
 
   COMMON_LDLIBS := -lmingw32 -lSDL2main -lSDL2 -lSDL2_image -lSDL2_ttf \
-                   -lSDL2_mixer -lopengl32 -lintl -liconv -luser32 -lgdi32 \
+                   -lSDL2_mixer -lintl -liconv -lopengl32 -luser32 -lgdi32 \
                    -lwinmm -ldxguid
 
   SDL2_BINDIR       := $(SDKDIR)/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/bin
@@ -137,8 +136,8 @@ RELEASE_OBJDIR := $(OBJDIR)/Release
 DEBUG_BINDIR   := $(BINDIR)/Debug
 RELEASE_BINDIR := $(BINDIR)/Release
 
-DEBUG_OBJ := $(DEBUG_OBJDIR)/main.o
-RELEASE_OBJ := $(RELEASE_OBJDIR)/main.o
+DEBUG_OBJ := $(addprefix $(DEBUG_OBJDIR)/,$(SRC:.c=.o))
+RELEASE_OBJ := $(addprefix $(RELEASE_OBJDIR)/,$(SRC:.c=.o))
 DEBUG_TARGET := $(DEBUG_BINDIR)/$(APP)$(EXE)
 RELEASE_TARGET := $(RELEASE_BINDIR)/$(APP)$(EXE)
 

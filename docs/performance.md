@@ -1,6 +1,6 @@
 # 性能评估与优化结果
 
-> Version: alpha4.2
+> Version: alpha4.3
 > Date: 2026-11-07
 > Scope: 2D 场景渲染、对象更新、拾取缓存、UI 布局、内存占用
 
@@ -63,7 +63,7 @@ Windows XP 时代硬件没有实测。Pentium 4 / Athlon 64 / GeForce 6/7 级别
 | 窗口 | 800x600，4x MSAA，vsync 关闭，帧延迟 0 |
 | 音频 | SDL dummy 驱动，不参与测量 |
 
-> 下表的绝对耗时采集于 alpha4.1 的 GLSL 提交路径。alpha4.2 改为 OpenGL 1.4
+> 下表的绝对耗时采集于 alpha4.1 的 GLSL 提交路径。alpha4.3 改为 OpenGL 1.4
 > 固定管线，合批、z 排序和相机裁剪算法未变；绝对数值可能随驱动/硬件略有
 > 差异，优化前后的趋势仍可作为参考。
 

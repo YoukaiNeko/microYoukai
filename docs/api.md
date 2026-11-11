@@ -1,6 +1,6 @@
 # microYoukai 用户 API 手册
 
-> Version: alpha4.2
+> Version: alpha4.3
 > Status: alpha
 > Target: Windows XP+ / POSIX
 > Toolchain: SDL2 + OpenGL 1.4+（固定管线，POT 纹理）
@@ -207,6 +207,9 @@ test/demo/main.c        -> test/demo/bin/<cfg>/microYoukai[.exe]
 -lSDL2 -lSDL2_image -lSDL2_ttf -lSDL2_mixer -lopengl32 ...
 ```
 
+POSIX 上把 `-lopengl32` 换成 `-lGL`。Windows 的应用程序目录优先于系统目录，
+因此把 Mesa `opengl32.dll` 放在 exe 旁边即可覆盖系统实现。
+
 `test/demo/Makefile` 是完整的 MinGW/POSIX 链接示例。
 
 ### 1.3 Demo 操作
@@ -358,16 +361,21 @@ y' = b*x + d*y + f
 ### 2.6 OpenGL 要求
 
 渲染器要求 **OpenGL 1.4+**，使用固定管线，不要求 GLSL、VBO 或 VAO。
-Windows 自带的 `GDI Generic` 只有 1.1，这种情况下：
+引擎正常链接 `opengl32`（Windows）或 `libGL`（类 Unix）；`my_window_new`
+创建上下文后读取 `GL_VERSION`，低于 1.4 时销毁上下文、返回 `NULL`，并在
+`SDL_GetError()` 中说明最低版本要求。
 
-- `my_window_new` 仍可能成功；
-- `my_renderer_new` 返回 `NULL`，`SDL_GetError()` 里是
-  `OpenGL 1.4+ is required ... Install or update the graphics driver.`；
-- Demo 初始化失败，消息框里显示具体的驱动错误。
+引擎**不包含软件渲染后端、探针进程或自动回退**，也不读取任何 Mesa 专用
+环境变量。需要软件 OpenGL 时由部署者用系统加载机制替换实现：
 
-引擎不使用 GLSL，也不需要 `SDL_GL_GetProcAddress` 加载 GL 2.0 入口点；只调用
-`opengl32.dll` 直接导出的 1.1 函数以及 1.4 核心固定管线状态。Windows XP 上
-需要安装显卡厂商的 XP 驱动；远程桌面/虚拟机可能只有软件实现。
+- Windows：把 Mesa 的 `opengl32.dll` 和 `dxtn.dll` 放在 exe 同目录；应用
+  程序目录优先于系统目录，原有导入会解析到该 DLL。删除后恢复系统驱动。
+- Linux / 其他 Mesa 平台：用 `LIBGL_ALWAYS_SOFTWARE=1` 或
+  `MESA_LOADER_DRIVER_OVERRIDE=llvmpipe` 运行，或用 `LD_LIBRARY_PATH`
+  指向自编译的 Mesa。
+
+这样平台差异留在部署层，引擎只有一条 OpenGL 路径。llvmpipe 只保证可运行，
+性能明显低于显卡驱动。Windows XP 仍建议安装显卡厂商的 XP 驱动以走硬件路径。
 
 所有纹理必须是 2 的幂。`my_texture` 在加载时把非 2 次幂图片放入透明的 POT
 画布，`my_game_obj_set_texture` 会把默认 UV 限制在内容矩形内。
@@ -764,8 +772,8 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 
 - 视口宽默认 `MY_WINDOW_DEFAULT_VIEW_WIDTH`（12.8m），高度按像素宽高比推导；
 - 窗口可缩放（`SDL_WINDOW_RESIZABLE`），缩放时自动刷新视口高度并标脏；
-- 创建失败（没有 SDL video、没有 GL 上下文、已有窗口）返回 `NULL`，
-  原因在 `SDL_GetError()`；
+- 创建失败（没有 SDL video、没有 GL 上下文、GL 低于 1.4、已有窗口）返回
+  `NULL`，原因在 `SDL_GetError()`；
 - 窗口会尝试初始化手柄子系统并打开最多 `MY_WINDOW_MAX_GAMEPADS`（4）个
   已连接手柄；手柄子系统失败不影响窗口/键鼠；
 - Windows 上固定关闭 SDL 的 RAWINPUT 手柄驱动：SDL 2.0.22 的 RAWINPUT 在
@@ -774,7 +782,8 @@ UV 的 `v` 方向与图片一致：`v0=0` 是图片底部，`v1=1` 是顶部。
 - 没有 SDL 映射、但名称是 Xbox/XInput/360 系列的设备，会补一个标准
   DirectInput 布局的兜底映射；可用 `my_window_gamepad_count` /
   `my_window_gamepad_name` 查看实际打开的设备；
-- `my_window_new` 不检查 GL 版本，版本检查在 `my_renderer_new`。
+- GL 初始化只使用当前系统加载的 `opengl32.dll` / `libGL`；创建上下文后检查
+  `GL_VERSION >= 1.4`，不满足时返回 `NULL`，不做软件回退。
 
 ### 6.2 帧循环
 
@@ -883,6 +892,8 @@ struct my_window {
     double view_width;
     int fullscreen;
     int close_requested;
+    int msaa_samples;
+    int vsync;
 
     SDL_GameController* gamepads[MY_WINDOW_MAX_GAMEPADS];
     int gamepad_count;
@@ -2284,7 +2295,10 @@ done:
 - `failed to create the white texture`：驱动无法创建基础纹理；
 - `surface is too large for a POT texture`：图片尺寸超出可转换范围。
 
-不是代码问题，先装/更新显卡驱动。
+不是代码问题，先装/更新显卡驱动。引擎不做软件回退；如果 `my_window_new`
+报告 `OpenGL 1.4 or newer is required`，需要软件渲染时按 README 的
+“软件渲染（由部署者选择）”手动放置 Mesa `opengl32.dll`（Windows）或设置
+Mesa 环境变量（类 Unix），再重启程序。
 
 ### 16.3 画面什么都没有
 

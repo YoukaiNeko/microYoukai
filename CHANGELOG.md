@@ -3,7 +3,7 @@
 本文件记录面向用户的版本变更。格式参考 Keep a Changelog，版本号遵循
 [docs/versioning.md](docs/versioning.md)。
 
-## [alpha4.2] - 2026-11-08
+## [alpha4.3] - 2026-11-11
 
 ### Added
 
@@ -11,6 +11,8 @@
   尺寸；`my_texture_width` / `height` 继续返回原始内容尺寸。
 - `my_window_gamepad_count` / `my_window_gamepad_name`：查询实际打开的手柄
   数量和 SDL 名称，便于 Windows XP 上排查设备识别问题。
+- `my_window_new` 在创建上下文后检查 `GL_VERSION`，低于 OpenGL 1.4 时返回
+  `NULL`，错误信息说明最低版本要求。
 - `--autotest` 新增非 2 次幂表面转 POT、默认内容 UV、透明布局节点跳过和
   POT 纹理尺寸检查。
 
@@ -23,8 +25,17 @@
 - 所有纹理强制为 2 的幂。非 2 次幂图片不缩放，按 OpenGL 原点正确翻转后放在
   透明 POT 画布左下角；`my_game_obj_set_texture` 默认把 UV 设为内容矩形，
   图集可用 `my_game_obj_set_uv` 覆盖。
-- 版本号更新为 `alpha4.2`（`0x00040200`）。
+- 版本号更新为 `alpha4.3`（`0x00040300`）。
+- 引擎不内置软件渲染后端或自动回退；需要软件 OpenGL 时由用户自行提供
+  `opengl32.dll`（Windows）或设置 Mesa 环境变量（类 Unix）。
+- Demo 的 `main.c` 拆分为入口、场景、自动测试、自检和工具五个编译单元。
 - README、API、版本、性能、测试和 Demo 文档同步更新。
+
+### Removed
+
+- 移除 `my_window_software_gl()`、`MICRO_YOUKAI_FORCE_SOFTWARE`、
+  `MICRO_YOUKAI_SOFTWARE_GL`、`MICRO_YOUKAI_GL_PROBE`、`--software`、demo
+  构建中的 Mesa 复制步骤以及仓库内的 Mesa 副本。软件渲染改为部署层面的选择。
 
 ### Fixed
 

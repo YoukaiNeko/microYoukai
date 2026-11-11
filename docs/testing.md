@@ -1,6 +1,6 @@
 # 构建与测试规范
 
-本文定义 alpha4.2 的构建矩阵、测试分层与质量门禁。
+本文定义 alpha4.3 的构建矩阵、测试分层与质量门禁。
 
 ## 1. 构建矩阵
 
@@ -15,12 +15,13 @@ Windows 构建要求：
 - 使用仓库自带 MinGW；
 - PE 子系统版本 5.01；
 - 运行期 DLL 由 demo Makefile 复制；
-- SDL2、SDL2_image、SDL2_ttf、SDL2_mixer、OpenGL 1.4+（固定管线、POT 纹理）。
+- SDL2、SDL2_image、SDL2_ttf、SDL2_mixer、OpenGL 1.4+（固定管线、POT 纹理）；
+- 引擎链接 `-lopengl32`；需要软件渲染时由测试者手动把 Mesa DLL 放到 exe 旁。
 
 POSIX 构建要求：
 
 - `pkg-config` 可解析 `sdl2`、`SDL2_image`、`SDL2_ttf`、`SDL2_mixer`；
-- OpenGL 链接 `-lGL`；
+- 链接 `-lGL`；软件渲染由 `LIBGL_ALWAYS_SOFTWARE=1` 等 Mesa 环境变量控制；
 - 字体路径可由 demo 的候选列表找到。
 
 ## 2. 测试分层
@@ -104,13 +105,18 @@ win32sdk\MinGW\bin\mingw32-make.exe autotest
 win32sdk\MinGW\bin\mingw32-make.exe selftest
 ```
 
+需要验证软件渲染时，手动把 Mesa 的 `opengl32.dll` 和 `dxtn.dll` 放到
+`test\demo\bin\Debug\`，再运行同一 exe；测试后删除这两个 DLL。
+
 通过标准：
 
 1. `demo-all` 返回 0，且构建日志无 `warning:` 或 `error:`；
 2. `autotest` 返回 0，零失败；
 3. `selftest` 返回 0，零失败、零警告；
-4. 运行期无对象生命周期告警；
-5. README、API 文档与 CHANGELOG 已同步。
+4. 可选手动 Mesa 路径下 `--autotest` 也返回 0，且日志中的 `GL` 行为
+   Mesa / llvmpipe；
+5. 运行期无对象生命周期告警；
+6. README、API 文档与 CHANGELOG 已同步。
 
 ## 4. 截图约定
 
@@ -137,7 +143,7 @@ win32sdk\MinGW\bin\mingw32-make.exe selftest
 7. 运行目录是否包含 SDL2 / SDL2_mixer 运行期 DLL 与解码器 DLL；
 8. 音频资源是否在 `my_audio_free` 之前释放。
 
-## 6. alpha4.2 当前结果
+## 6. alpha4.3 当前结果
 
 | 项目 | 结果 |
 |---|---|
@@ -147,4 +153,6 @@ win32sdk\MinGW\bin\mingw32-make.exe selftest
 | `--autotest`（真实音频设备） | 通过，186 项检查，0 失败 |
 | `--selftest` | 通过，0 失败、0 警告 |
 | Release `--autotest` | 通过，0 失败 |
+| 手动 Mesa 路径（exe 旁 `opengl32.dll`） | 通过，186 项检查，GL 3.0 Mesa / llvmpipe |
+| 系统 OpenGL | 通过，NVIDIA 4.6 |
 | 运行期生命周期告警 | 无 |

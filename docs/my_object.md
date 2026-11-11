@@ -1,6 +1,6 @@
 # my_object 使用指南
 
-> Version: alpha4.2
+> Version: alpha4.3
 > Status: alpha
 
 `my_object` 是 microYoukai 的根对象，提供名称、引用计数、父子树与行为表。
