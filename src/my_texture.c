@@ -1,5 +1,5 @@
 /* ===========================================================================
- * src/my_texture.c —— 纹理加载、POT 转换与 GL 上传
+ * src/my_texture.c - 纹理加载、POT 转换与 GL 上传
  *
  * 只使用 OpenGL 1.4 核心的纹理接口（glGenTextures/glTexImage2D/...），
  * 不依赖 GLSL、函数指针表或非 2 次幂纹理扩展。
@@ -8,6 +8,8 @@
  * 内容尺寸和纹理尺寸分开保存，默认 UV 只覆盖内容矩形。
  * =========================================================================== */
 #include "core/my_texture.h"
+
+#include "core/my_event.h"
 
 #include <SDL2/SDL_image.h>
 #include <SDL2/SDL_opengl.h>
@@ -31,16 +33,12 @@ static void texture_release(my_object* self) {
         glDeleteTextures(1, &tex->id);
         tex->id = 0;
     }
+    my_event_object_cleanup(&tex->base);
     my_object_free(self);
 }
 
-static const my_object_ops g_texture_ops = {
-    "my_texture",
-    NULL,               /* init */
-    NULL,               /* flush */
-    NULL,               /* render */
-    texture_release,
-    NULL,               /* event */
+static const my_object_type g_texture_type = {
+    "my_texture", texture_release
 };
 
 int my_texture_valid(const my_texture* self) {
@@ -142,7 +140,7 @@ static my_texture* texture_create(SDL_Surface* surface) {
         SDL_SetError("my_texture: out of memory");
         return NULL;
     }
-    if (my_object_init(&self->base, &g_texture_ops, NULL) != MY_OK) {
+    if (my_object_init(&self->base, &g_texture_type, NULL) != MY_OK) {
         free(self);
         SDL_SetError("my_texture: out of memory");
         return NULL;

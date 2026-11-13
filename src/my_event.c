@@ -1,27 +1,18 @@
 /* ===========================================================================
- * src/my_event.c —— 事件派发器
- *
- * 指针事件：命中测试（与渲染同序）-> 目标 -> 冒泡到窗口
- * 键盘事件：焦点目标 -> 冒泡；没有焦点就发给窗口
- * 合成事件：ENTER/LEAVE / FOCUS_IN/OUT
- * 通知链：场景派发之前调用（输入映射、调试日志）
+ * src/my_event.c - 世界事件派发器（my_game_obj 树，世界坐标）
  * =========================================================================== */
 #include "core/my_event.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-/* 所有活着的派发器（窗口 UI 一个、每个 scene 一个）。
- * 对象销毁时要清理每个派发器里可能悬垂的 focus/hover/pressed。 */
 static my_list_head g_dispatchers;
 static int g_dispatchers_ready = 0;
-
-/* 场景版本：任何可能影响拾取结果的变化都 +1，派发器据此重建缓存 */
 static unsigned int g_pick_generation = 1;
 
-/* --------------------------------------------------------------------------
- * 小工具
- * -------------------------------------------------------------------------- */
+/* UI 派发器注册表在 my_ui_event.c；销毁对象时也必须清理它的弱引用。 */
+void my_ui_event_object_gone(my_object* obj);
+
 static void list_insert_before(my_list_head* node, my_list_head* where) {
     node->next = where;
     node->prev = where->prev;
@@ -36,11 +27,8 @@ static void list_remove(my_list_head* node) {
     node->prev = node;
 }
 
-static my_game_obj* window_root(const my_dispatcher* self) {
-    if (self->root != NULL) {
-        return self->root;
-    }
-    return (my_game_obj*)self->window;
+static my_game_obj* dispatcher_root(const my_dispatcher* self) {
+    return self != NULL ? self->root : NULL;
 }
 
 static int event_mask_ok(int type) {
@@ -73,7 +61,6 @@ static my_listener* listen_add(my_object* self, unsigned int mask,
     listener->call = call;
     listener->userdata = userdata;
 
-    /* 优先级从大到小 */
     node = self->listeners.next;
     while (node != &self->listeners) {
         my_listener* cur = MY_CONTAINER_OF(node, my_listener, node);
@@ -152,7 +139,7 @@ static int notify_all(my_dispatcher* self, my_event* ev) {
 
     while (node != &self->notifiers) {
         my_notifier* cur = MY_CONTAINER_OF(node, my_notifier, node);
-        node = node->next;              /* 允许回调里摘掉自己 */
+        node = node->next;
         if (cur->call != NULL && cur->call(cur, ev) == MY_EV_CONSUMED) {
             ev->flags |= MY_EVF_HANDLED;
             return 1;
@@ -167,7 +154,7 @@ static int notify_all(my_dispatcher* self, my_event* ev) {
 void my_dispatcher_init(my_dispatcher* self, struct my_window* window) {
     memset(self, 0, sizeof(*self));
     self->window = window;
-    self->root = (my_game_obj*)window;
+    self->root = NULL;
     my_list_init(&self->notifiers);
 
     if (!g_dispatchers_ready) {
@@ -220,10 +207,9 @@ void my_dispatcher_clear_hover(my_dispatcher* self) {
     if (old == NULL) {
         return;
     }
-
     memset(&ev, 0, sizeof(ev));
     ev.window = self->window;
-    ev.target = old;
+    ev.target = &old->base;
     ev.type = MY_EV_MOUSE_LEAVE;
     dispatch_chain(self, old, &ev);
 }
@@ -236,26 +222,41 @@ void my_dispatcher_clear_pointer(my_dispatcher* self) {
     my_dispatcher_clear_hover(self);
 }
 
-void my_event_target_gone(my_object* obj) {
+void my_event_object_cleanup(my_object* obj) {
     my_list_head* node;
 
-    if (!g_dispatchers_ready) {
+    if (!my_object_valid(obj)) {
         return;
     }
-    for (node = g_dispatchers.next; node != &g_dispatchers; node = node->next) {
-        my_dispatcher* dispatcher = MY_CONTAINER_OF(node, my_dispatcher,
-                                                   active_link);
+    my_event_pick_invalidate();
 
-        if ((my_object*)dispatcher->focus == obj) {
-            dispatcher->focus = NULL;
-        }
-        if ((my_object*)dispatcher->hover == obj) {
-            dispatcher->hover = NULL;
-        }
-        if ((my_object*)dispatcher->pressed == obj) {
-            dispatcher->pressed = NULL;
+    /* 实例监听器随对象一起释放 */
+    while (!my_list_empty(&obj->listeners)) {
+        my_listener* listener = MY_CONTAINER_OF(obj->listeners.next,
+                                                my_listener, node);
+        my_object_unlisten(listener);
+    }
+
+    if (g_dispatchers_ready) {
+        for (node = g_dispatchers.next; node != &g_dispatchers; node = node->next) {
+            my_dispatcher* dispatcher = MY_CONTAINER_OF(node, my_dispatcher,
+                                                       active_link);
+            if ((my_object*)dispatcher->focus == obj) {
+                dispatcher->focus = NULL;
+            }
+            if ((my_object*)dispatcher->hover == obj) {
+                dispatcher->hover = NULL;
+            }
+            if ((my_object*)dispatcher->pressed == obj) {
+                dispatcher->pressed = NULL;
+            }
         }
     }
+    my_ui_event_object_gone(obj);
+}
+
+void my_event_target_gone(my_object* obj) {
+    my_event_object_cleanup(obj);
 }
 
 void my_event_pick_invalidate(void) {
@@ -266,19 +267,8 @@ void my_event_pick_invalidate(void) {
 }
 
 void my_event_pick_invalidate_obj(my_object* obj) {
-    my_object* root;
-
-    if (!my_object_valid(obj)) {
-        return;
-    }
-    root = obj;
-    while (root->parent != NULL) {
-        root = root->parent;
-    }
-    root->pick_version++;
-    if (root->pick_version == 0u) {
-        root->pick_version = 1u;
-    }
+    (void)obj;
+    my_event_pick_invalidate();
 }
 
 /* --------------------------------------------------------------------------
@@ -289,7 +279,6 @@ void my_dispatcher_push(my_dispatcher* self, const my_event* ev) {
         return;
     }
     if (self->queue_count >= MY_DISPATCH_QUEUE_MAX) {
-        /* 丢最旧的，保证最新输入不会堆积 */
         self->queue_head = (self->queue_head + 1) % MY_DISPATCH_QUEUE_MAX;
         self->queue_count--;
         self->dropped++;
@@ -310,7 +299,7 @@ static int queue_pop(my_dispatcher* self, my_event* out) {
 }
 
 /* --------------------------------------------------------------------------
- * 命中测试：与渲染相同的排序（world_z 升序，z 相同按收集顺序）
+ * 命中测试
  * -------------------------------------------------------------------------- */
 static int pick_push(my_dispatcher* self, my_game_obj* obj) {
     my_pick_item* items;
@@ -318,7 +307,8 @@ static int pick_push(my_dispatcher* self, my_game_obj* obj) {
 
     if (self->pick_count == self->pick_capacity) {
         capacity = self->pick_capacity != 0 ? self->pick_capacity * 2 : 32;
-        items = (my_pick_item*)realloc(self->picks, (size_t)capacity * sizeof(*items));
+        items = (my_pick_item*)realloc(self->picks,
+                                       (size_t)capacity * sizeof(*items));
         if (items == NULL) {
             return 0;
         }
@@ -338,8 +328,6 @@ static int pick_collect(my_dispatcher* self, my_game_obj* obj) {
     if (obj == NULL || !my_game_obj_valid(obj) || obj->visible == 0) {
         return 1;
     }
-    /* 透明但 pickable 的对象也参与命中：相机显示区域就是 alpha=0 的
-     * 屏幕矩形，它必须能接住指针，再由事件处理转发给虚拟世界。 */
     if (obj->pickable != 0 && obj->width > 0.0 && obj->height > 0.0) {
         if (!pick_push(self, obj)) {
             return 0;
@@ -360,40 +348,34 @@ static int pick_compare(const void* lhs, const void* rhs) {
     const my_pick_item* a = (const my_pick_item*)lhs;
     const my_pick_item* b = (const my_pick_item*)rhs;
 
-    if (a->z < b->z) {
-        return -1;
-    }
-    if (a->z > b->z) {
-        return 1;
-    }
+    if (a->z < b->z) return -1;
+    if (a->z > b->z) return 1;
     return a->seq - b->seq;
 }
 
-/* 重建拾取缓存：收集所有可命中对象，按 world_z 稳定排序。
- * 只在场景版本变化时调用；指针事件本身不再重排。 */
 static void pick_rebuild(my_dispatcher* self) {
-    my_object* child;
+    my_game_obj* root = dispatcher_root(self);
 
     self->pick_count = 0;
     self->pick_failed = 0;
+    if (root != NULL) {
+        my_object* child = my_object_first_child(&root->base);
 
-    child = my_object_first_child(&window_root(self)->base);
-    while (child != NULL) {
-        my_game_obj* game = MY_CONTAINER_OF(child, my_game_obj, base);
+        while (child != NULL) {
+            my_game_obj* game = MY_CONTAINER_OF(child, my_game_obj, base);
 
-        if (!pick_collect(self, game)) {
-            self->pick_failed = 1;
-            break;
+            if (!pick_collect(self, game)) {
+                self->pick_failed = 1;
+                break;
+            }
+            child = my_object_next_sibling(child);
         }
-        child = my_object_next_sibling(child);
     }
-
     if (!self->pick_failed && self->pick_count > 1) {
         qsort(self->picks, (size_t)self->pick_count, sizeof(self->picks[0]),
               pick_compare);
     }
     self->pick_generation = g_pick_generation;
-    self->pick_root_version = window_root(self)->base.pick_version;
     self->pick_ready = self->pick_failed ? 0 : 1;
     self->pick_rebuilds++;
 }
@@ -401,18 +383,15 @@ static void pick_rebuild(my_dispatcher* self) {
 my_game_obj* my_dispatcher_pick(my_dispatcher* self, double wx, double wy) {
     int i;
 
-    if (self == NULL || self->window == NULL) {
+    if (self == NULL) {
         return NULL;
     }
-
-    if (!self->pick_ready || self->pick_generation != g_pick_generation ||
-        self->pick_root_version != window_root(self)->base.pick_version) {
+    if (!self->pick_ready || self->pick_generation != g_pick_generation) {
         pick_rebuild(self);
     }
     if (self->pick_failed) {
         return NULL;
     }
-
     for (i = self->pick_count - 1; i >= 0; i--) {
         if (my_game_obj_contains(self->picks[i].obj, wx, wy)) {
             return self->picks[i].obj;
@@ -424,30 +403,23 @@ my_game_obj* my_dispatcher_pick(my_dispatcher* self, double wx, double wy) {
 /* --------------------------------------------------------------------------
  * 派发
  * -------------------------------------------------------------------------- */
-/* phase 决定调用哪些处理者：
- *   CAPTURE：只调捕获监听器，不调 ops->event（避免祖先控件抢事件）
- *   TARGET ：ops->event + 全部监听器
- *   BUBBLE ：ops->event + 普通监听器（跳过捕获监听器）
- * 注意 MY_EV_PHASE_* 的数值变了（CAPTURE 现在是 1），业务应使用宏。 */
 static int call_object(my_game_obj* obj, my_event* ev, int phase) {
     my_object* base = &obj->base;
     my_list_head* node;
     int consumed = 0;
 
-    ev->target = obj;
+    ev->target = base;
     ev->phase = phase;
 
     if (phase != MY_EV_PHASE_CAPTURE &&
-        base->ops != NULL && base->ops->event != NULL) {
-        if (base->ops->event(base, ev) == MY_EV_CONSUMED) {
-            consumed = 1;
-        }
+        my_game_obj_event(obj, ev) == MY_EV_CONSUMED) {
+        consumed = 1;
     }
 
     node = base->listeners.next;
     while (node != &base->listeners) {
         my_listener* listener = MY_CONTAINER_OF(node, my_listener, node);
-        node = node->next;              /* 允许在回调里 unlisten */
+        node = node->next;
 
         if (phase == MY_EV_PHASE_CAPTURE &&
             (listener->flags & MY_LISTENER_CAPTURE) == 0u) {
@@ -466,7 +438,6 @@ static int call_object(my_game_obj* obj, my_event* ev, int phase) {
             break;
         }
     }
-
     if (consumed) {
         ev->flags |= MY_EVF_HANDLED;
     }
@@ -477,8 +448,6 @@ static int call_stops(my_game_obj* obj, my_event* ev, int phase) {
     return call_object(obj, ev, phase) || (ev->flags & MY_EVF_HANDLED);
 }
 
-/* 捕获：从窗口沿父链向下，直到目标的父节点；目标是单独的目标阶段。
- * 递归写法的栈深度 = 场景深度，调用前已校验节点。 */
 static int dispatch_capture(my_game_obj* node, my_game_obj* target, my_event* ev) {
     my_game_obj* parent = my_game_obj_parent(node);
 
@@ -493,7 +462,6 @@ static int dispatch_capture(my_game_obj* node, my_game_obj* target, my_event* ev
     return call_stops(node, ev, MY_EV_PHASE_CAPTURE);
 }
 
-/* 冒泡：目标的父节点一路向上到窗口 */
 static int dispatch_bubble(my_game_obj* node, my_game_obj* root, my_event* ev) {
     while (node != NULL) {
         if (call_stops(node, ev, MY_EV_PHASE_BUBBLE)) {
@@ -508,7 +476,7 @@ static int dispatch_bubble(my_game_obj* node, my_game_obj* root, my_event* ev) {
 }
 
 static int dispatch_chain(my_dispatcher* self, my_game_obj* target, my_event* ev) {
-    my_game_obj* root = window_root(self);
+    my_game_obj* root = dispatcher_root(self);
 
     if (target == NULL || !my_game_obj_valid(target)) {
         return 0;
@@ -565,6 +533,7 @@ static void update_focus(my_dispatcher* self, my_game_obj* target, my_event* ev)
 
 static void dispatch_pointer(my_dispatcher* self, my_event* ev) {
     my_game_obj* hit = my_dispatcher_pick(self, ev->wx, ev->wy);
+    my_game_obj* root = dispatcher_root(self);
 
     switch (ev->type) {
     case MY_EV_MOUSE_MOVE:
@@ -574,7 +543,7 @@ static void dispatch_pointer(my_dispatcher* self, my_event* ev) {
         } else if (hit != NULL) {
             dispatch_chain(self, hit, ev);
         } else {
-            dispatch_chain(self, window_root(self), ev);
+            dispatch_chain(self, root, ev);
         }
         break;
 
@@ -582,25 +551,25 @@ static void dispatch_pointer(my_dispatcher* self, my_event* ev) {
         update_hover(self, hit, ev);
         update_focus(self, hit, ev);
         self->pressed = hit;
-        dispatch_chain(self, hit != NULL ? hit : window_root(self), ev);
+        dispatch_chain(self, hit != NULL ? hit : root, ev);
         break;
 
     case MY_EV_MOUSE_UP:
         if (self->pressed != NULL) {
             dispatch_chain(self, self->pressed, ev);
         } else {
-            dispatch_chain(self, hit != NULL ? hit : window_root(self), ev);
+            dispatch_chain(self, hit != NULL ? hit : root, ev);
         }
         self->pressed = NULL;
         update_hover(self, hit, ev);
         break;
 
     case MY_EV_WHEEL:
-        dispatch_chain(self, hit != NULL ? hit : window_root(self), ev);
+        dispatch_chain(self, hit != NULL ? hit : root, ev);
         break;
 
     default:
-        dispatch_chain(self, window_root(self), ev);
+        dispatch_chain(self, root, ev);
         break;
     }
 }
@@ -610,7 +579,7 @@ static void dispatch_key(my_dispatcher* self, my_event* ev) {
 
     if (target == NULL || !my_game_obj_valid(target)) {
         self->focus = NULL;
-        target = window_root(self);
+        target = dispatcher_root(self);
     }
     dispatch_chain(self, target, ev);
 }
@@ -636,19 +605,17 @@ static int route(my_dispatcher* self, my_event* ev) {
         break;
 
     case MY_EV_WINDOW_LEAVE:
-        /* 指针离开窗口：清掉 hover，否则按钮会一直亮着 */
         update_hover(self, NULL, ev);
-        dispatch_chain(self, window_root(self), ev);
+        dispatch_chain(self, dispatcher_root(self), ev);
         break;
 
     case MY_EV_FOCUS_OUT:
-        /* 失焦时取消捕获，避免拖拽状态卡死 */
         self->pressed = NULL;
-        dispatch_chain(self, window_root(self), ev);
+        dispatch_chain(self, dispatcher_root(self), ev);
         break;
 
     default:
-        dispatch_chain(self, window_root(self), ev);
+        dispatch_chain(self, dispatcher_root(self), ev);
         break;
     }
     return (ev->flags & MY_EVF_HANDLED) != 0;
@@ -676,7 +643,6 @@ int my_dispatcher_flush(my_dispatcher* self) {
     if (self == NULL) {
         return 0;
     }
-
     if (self->focus != NULL && !my_game_obj_valid(self->focus)) {
         self->focus = NULL;
     }
@@ -686,7 +652,6 @@ int my_dispatcher_flush(my_dispatcher* self) {
     if (self->pressed != NULL && !my_game_obj_valid(self->pressed)) {
         self->pressed = NULL;
     }
-
     while (queue_pop(self, &ev)) {
         my_dispatcher_dispatch_now(self, &ev);
         count++;

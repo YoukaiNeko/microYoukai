@@ -1,5 +1,5 @@
 /* ===========================================================================
- * src/my_renderer.c —— OpenGL 1.4+ 渲染器实现
+ * src/my_renderer.c - OpenGL 1.4+ 渲染器实现
  *
  * 只使用 OpenGL 1.4 核心功能：
  *   - 固定管线：投影/模型视图矩阵 + glTexEnvi(GL_MODULATE)；
@@ -11,7 +11,6 @@
 #include "core/my_renderer.h"
 
 #include "core/my_camera.h"
-#include "core/my_scene.h"
 #include "core/my_texture.h"
 
 #include <SDL2/SDL_opengl.h>
@@ -30,12 +29,17 @@
 #define GL_MULTISAMPLE 0x809D
 #endif
 
-/* 排序用的临时项：z 相同就按收集顺序（稳定） */
 typedef struct my_draw_item {
     my_game_obj* obj;
     double z;
     int seq;
 } my_draw_item;
+
+typedef struct my_ui_draw_item {
+    my_ui_node* node;
+    double z;
+    int seq;
+} my_ui_draw_item;
 
 /* 批处理顶点：位置已经变换到世界空间，颜色逐顶点上传。 */
 typedef struct my_batch_vertex {
@@ -52,6 +56,9 @@ typedef struct my_batch_vertex {
 static int draw_subtree(my_renderer* self, my_game_obj* root, int include_self);
 static void batch_flush(my_renderer* self, GLenum mode);
 static int batch_append(my_renderer* self, my_game_obj* obj);
+static int ui_collect(my_renderer* self, my_ui_node* node, int include_self);
+static int ui_compare_items(const void* lhs, const void* rhs);
+static int ui_batch_append(my_renderer* self, my_ui_node* node);
 
 struct my_renderer {
     my_window* window;
@@ -61,6 +68,10 @@ struct my_renderer {
     my_draw_item* items;
     int item_count;
     int item_capacity;
+
+    my_ui_draw_item* ui_items;
+    int ui_item_count;
+    int ui_item_capacity;
 
     my_batch_vertex* verts;         /* 当前纹理批次的顶点 */
     int vert_count;
@@ -179,6 +190,7 @@ void my_renderer_free(my_renderer* self) {
         glDeleteTextures(1, &self->white);
     }
     free(self->items);
+    free(self->ui_items);
     free(self->verts);
     free(self);
 }
@@ -197,6 +209,25 @@ static void upload_window_projection(my_renderer* self) {
     proj[10] = 1.0f;
     proj[12] = -1.0f;
     proj[13] = -1.0f;
+    proj[15] = 1.0f;
+
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrixf(proj);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+}
+
+static void upload_ui_projection(my_renderer* self) {
+    float w = (float)self->window->pixel_width;
+    float h = (float)self->window->pixel_height;
+    float proj[16];
+
+    memset(proj, 0, sizeof(proj));
+    proj[0] = 2.0f / w;
+    proj[5] = -2.0f / h;
+    proj[10] = 1.0f;
+    proj[12] = -1.0f;
+    proj[13] = 1.0f;
     proj[15] = 1.0f;
 
     glMatrixMode(GL_PROJECTION);
@@ -394,29 +425,34 @@ void my_renderer_end_camera(my_renderer* self) {
     upload_window_projection(self);
 }
 
-int my_renderer_draw_scene(my_renderer* self, my_scene* scene) {
-    if (!my_scene_valid(scene)) {
+int my_renderer_draw_world(my_renderer* self, my_game_obj* world) {
+    if (!my_game_obj_valid(world)) {
         return -MY_EINVAL;
     }
-    return draw_subtree(self, &scene->base, 0);
+    return draw_subtree(self, world, 0);
 }
 
 int my_renderer_draw_camera(my_renderer* self, my_camera* camera,
-                            my_scene* scene, double px, double py,
+                            my_game_obj* world, double px, double py,
                             double pw, double ph) {
     int count;
 
     if (my_renderer_begin_camera(self, camera, px, py, pw, ph, 1) != MY_OK) {
         return -MY_EINVAL;
     }
-    count = my_renderer_draw_scene(self, scene);
+    count = my_renderer_draw_world(self, world);
     my_renderer_end_camera(self);
     return count;
 }
 
-int my_renderer_draw_ui(my_renderer* self, my_game_obj* ui_root) {
+int my_renderer_draw_ui(my_renderer* self, my_ui_node* root) {
+    my_ui_draw_item* items;
+    int count;
+    int i;
+    int drawn = 0;
+
     if (self == NULL || !my_window_valid(self->window) ||
-        !my_game_obj_valid(ui_root)) {
+        !my_ui_node_valid(root)) {
         return -MY_EINVAL;
     }
     if (my_window_make_current(self->window) != MY_OK) {
@@ -425,8 +461,30 @@ int my_renderer_draw_ui(my_renderer* self, my_game_obj* ui_root) {
     self->cull_enabled = 0;
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, self->window->pixel_width, self->window->pixel_height);
-    upload_window_projection(self);
-    return draw_subtree(self, ui_root, 0);
+    upload_ui_projection(self);
+
+    self->ui_item_count = 0;
+    if (!ui_collect(self, root, 0)) {
+        return -MY_ENOMEM;
+    }
+    items = self->ui_items;
+    count = self->ui_item_count;
+    if (count > 1) {
+        qsort(items, (size_t)count, sizeof(items[0]), ui_compare_items);
+    }
+    for (i = 0; i < count; i++) {
+        int appended = ui_batch_append(self, items[i].node);
+
+        if (appended < 0) {
+            batch_flush(self, GL_TRIANGLES);
+            return -MY_ENOMEM;
+        }
+        if (appended > 0) {
+            drawn++;
+        }
+    }
+    batch_flush(self, GL_TRIANGLES);
+    return drawn;
 }
 
 /* --------------------------------------------------------------------------
@@ -587,6 +645,132 @@ void my_renderer_draw_object(my_renderer* self, my_game_obj* obj) {
     if (appended > 0) {
         batch_flush(self, GL_TRIANGLES);
     }
+}
+
+/* --------------------------------------------------------------------------
+ * UI 收集与绘制（像素坐标，左上原点，y 向下）
+ * -------------------------------------------------------------------------- */
+static int ui_push_item(my_renderer* self, my_ui_node* node) {
+    my_ui_draw_item* items;
+    int capacity;
+
+    if (self->ui_item_count == self->ui_item_capacity) {
+        capacity = self->ui_item_capacity != 0 ? self->ui_item_capacity * 2 : 64;
+        items = (my_ui_draw_item*)realloc(
+            self->ui_items, (size_t)capacity * sizeof(*items));
+        if (items == NULL) {
+            return 0;
+        }
+        self->ui_items = items;
+        self->ui_item_capacity = capacity;
+    }
+    self->ui_items[self->ui_item_count].node = node;
+    self->ui_items[self->ui_item_count].z = node->world_z;
+    self->ui_items[self->ui_item_count].seq = self->ui_item_count;
+    self->ui_item_count++;
+    return 1;
+}
+
+static int ui_collect(my_renderer* self, my_ui_node* node, int include_self) {
+    my_ui_node* child;
+
+    if (node == NULL || !my_ui_node_valid(node) || node->visible == 0) {
+        return 1;
+    }
+    if (include_self != 0 && node->pw > 0.0 && node->ph > 0.0 &&
+        node->render.a > 0.0) {
+        if (!ui_push_item(self, node)) {
+            return 0;
+        }
+    }
+    for (child = my_ui_node_first_child(node); child != NULL;
+         child = my_ui_node_next_sibling(child)) {
+        if (!ui_collect(self, child, 1)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int ui_compare_items(const void* lhs, const void* rhs) {
+    const my_ui_draw_item* a = (const my_ui_draw_item*)lhs;
+    const my_ui_draw_item* b = (const my_ui_draw_item*)rhs;
+
+    if (a->z < b->z) return -1;
+    if (a->z > b->z) return 1;
+    return a->seq - b->seq;
+}
+
+static int ui_batch_append(my_renderer* self, my_ui_node* node) {
+    my_render_props* props;
+    my_batch_vertex* v;
+    double x0;
+    double y0;
+    double x1;
+    double y1;
+    double u0;
+    double u1;
+    double v0;
+    double v1;
+    unsigned int texture;
+
+    if (self == NULL || !my_ui_node_valid(node)) {
+        return 0;
+    }
+    if (node->visible == 0 || node->pw <= 0.0 || node->ph <= 0.0) {
+        return 0;
+    }
+    props = &node->render;
+    if (props->a <= 0.0) {
+        return 0;
+    }
+
+    texture = self->white;
+    if (props->texture != NULL) {
+        unsigned int id = my_texture_id(props->texture);
+
+        if (id != 0) {
+            texture = id;
+        }
+    }
+    if (self->vert_count > 0 && self->batch_texture != texture) {
+        batch_flush(self, GL_TRIANGLES);
+    }
+    if (!batch_reserve(self, 6)) {
+        return -1;
+    }
+
+    x0 = node->px;
+    y0 = node->py;
+    x1 = node->px + node->pw;
+    y1 = node->py + node->ph;
+    u0 = props->u0;
+    u1 = props->u1;
+    v0 = props->v0;
+    v1 = props->v1;
+    if ((props->flags & MY_RF_FLIP_X) != 0u) {
+        double tmp = u0;
+        u0 = u1;
+        u1 = tmp;
+    }
+    if ((props->flags & MY_RF_FLIP_Y) != 0u) {
+        double tmp = v0;
+        v0 = v1;
+        v1 = tmp;
+    }
+
+    v = &self->verts[self->vert_count];
+    /* y 向下：屏幕上边对应纹理 v1，下边对应 v0。 */
+    batch_vertex(&v[0], x0, y0, u0, v1, props);
+    batch_vertex(&v[1], x1, y0, u1, v1, props);
+    batch_vertex(&v[2], x0, y1, u0, v0, props);
+    batch_vertex(&v[3], x1, y0, u1, v1, props);
+    batch_vertex(&v[4], x0, y1, u0, v0, props);
+    batch_vertex(&v[5], x1, y1, u1, v0, props);
+    self->vert_count += 6;
+    self->batch_texture = texture;
+    self->objects++;
+    return 1;
 }
 
 /* --------------------------------------------------------------------------

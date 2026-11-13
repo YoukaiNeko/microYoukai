@@ -1,9 +1,11 @@
 /* ===========================================================================
- * src/my_camera.c —— 2D 正交机位：位置、旋转、可见高度、跟随
+ * src/my_camera.c - 2D 正交机位：位置、旋转、可见高度、跟随
  *
  * 相机不知道窗口，也不持有显示矩形；像素映射在 my_camera_view 里做。
  * =========================================================================== */
 #include "core/my_camera.h"
+
+#include "core/my_event.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -28,16 +30,20 @@ static void camera_release(my_object* self) {
     my_camera* camera = MY_CONTAINER_OF(self, my_camera, base.base);
 
     camera_put_target(camera);
+    my_event_object_cleanup(self);
     my_object_free(self);
 }
 
-static const my_object_ops g_camera_ops = {
-    "my_camera",
+static const my_object_type g_camera_type = {
+    "my_camera", camera_release
+};
+
+static const my_game_obj_ops g_camera_ops = {
+    &g_camera_type,
     NULL,               /* init */
     NULL,               /* flush */
     NULL,               /* render */
-    camera_release,
-    NULL,               /* event */
+    NULL                /* event */
 };
 
 int my_camera_valid(const my_camera* self) {

@@ -1,8 +1,5 @@
 /* ===========================================================================
- * src/my_game_obj.c —— 场景节点的几何/变换实现
- *
- * 只做数学：局部→世界变换、尺寸、渲染属性、脏标记传播。
- * 不含任何 SDL / OpenGL 依赖，渲染器将来直接吃 my_mat2x3。
+ * src/my_game_obj.c - 2D 世界对象的几何、渲染属性与行为分发
  * =========================================================================== */
 #include "core/my_game_obj.h"
 
@@ -11,44 +8,64 @@
 
 #include <math.h>
 #include <stdlib.h>
-#include <string.h>
 
 #define MY_DEG2RAD (3.14159265358979323846 / 180.0)
+#define MY_GO_F_INITED 0x0001u
 
-/* --------------------------------------------------------------------------
- * 行为表：release 先把纹理引用放掉，再释放整块对象（R6/R8）
- * -------------------------------------------------------------------------- */
-static void game_obj_release(my_object* self) {
-    my_game_obj* game = MY_CONTAINER_OF(self, my_game_obj, base);
-
+static void game_obj_release_base(my_game_obj* game) {
     my_texture_put(game->render.texture);
     game->render.texture = NULL;
-    my_object_free(self);
+    my_event_object_cleanup(&game->base);
+    my_object_free(&game->base);
 }
 
-static const my_object_ops g_game_obj_ops = {
-    "my_game_obj",
-    NULL,               /* init：无额外初始化 */
-    NULL,               /* flush：渲染器/业务自己挂 */
-    NULL,               /* render */
-    game_obj_release,
-    NULL,               /* event */
+static void game_obj_release(my_object* self) {
+    my_game_obj* game = MY_CONTAINER_OF(self, my_game_obj, base);
+    game_obj_release_base(game);
+}
+
+static void world_release(my_object* self) {
+    my_world* world = MY_CONTAINER_OF(self, my_world, base.base);
+    my_texture_put(world->base.render.texture);
+    world->base.render.texture = NULL;
+    my_event_object_cleanup(&world->base.base);
+    my_object_free(&world->base.base);
+}
+
+static const my_object_type g_game_obj_type = {
+    "my_game_obj", game_obj_release
 };
 
-const my_object_ops* my_game_obj_ops(void) {
-    return &g_game_obj_ops;
-}
+static const my_object_type g_world_type = {
+    "my_world", world_release
+};
 
-/* --------------------------------------------------------------------------
- * 有效性
- * -------------------------------------------------------------------------- */
+static const my_game_obj_ops g_game_obj_ops = {
+    &g_game_obj_type,
+    NULL,       /* init */
+    NULL,       /* flush */
+    NULL,       /* render */
+    NULL        /* event */
+};
+
+static const my_game_obj_ops g_world_ops = {
+    &g_world_type,
+    NULL,
+    NULL,
+    NULL,
+    NULL
+};
+
 int my_game_obj_valid(const my_game_obj* self) {
     return self != NULL && self->magic == MY_GAME_OBJ_MAGIC;
 }
 
+const my_game_obj_ops* my_game_obj_default_ops(void) {
+    return &g_game_obj_ops;
+}
+
 /* --------------------------------------------------------------------------
- * 脏标记：自身 + 整棵子树（父变换变了，后代的世界坐标都失效）
- * 约定：场景树里的节点都是 my_game_obj 派生类型，所以这里直接 container_of。
+ * 脏标记
  * -------------------------------------------------------------------------- */
 static void mark_dirty_tree(my_game_obj* self) {
     my_object* child;
@@ -64,16 +81,13 @@ static void mark_dirty_tree(my_game_obj* self) {
 }
 
 void my_game_obj_mark_dirty(my_game_obj* self) {
-    if (!my_game_obj_valid(self)) {
-        return;
+    if (my_game_obj_valid(self)) {
+        mark_dirty_tree(self);
     }
-    /* 位置/旋转/缩放只影响世界矩阵；拾取查询使用实时 transform，
-     * 因此不需要废弃拾取缓存。z 排序变化由 set_z 单独处理。 */
-    mark_dirty_tree(self);
 }
 
 /* --------------------------------------------------------------------------
- * 父子关系（带类型）
+ * 父子关系
  * -------------------------------------------------------------------------- */
 my_game_obj* my_game_obj_parent(const my_game_obj* self) {
     my_object* parent;
@@ -82,10 +96,7 @@ my_game_obj* my_game_obj_parent(const my_game_obj* self) {
         return NULL;
     }
     parent = my_object_parent(&self->base);
-    if (parent == NULL) {
-        return NULL;
-    }
-    return MY_CONTAINER_OF(parent, my_game_obj, base);
+    return parent != NULL ? MY_CONTAINER_OF(parent, my_game_obj, base) : NULL;
 }
 
 my_game_obj* my_game_obj_first_child(const my_game_obj* self) {
@@ -95,10 +106,7 @@ my_game_obj* my_game_obj_first_child(const my_game_obj* self) {
         return NULL;
     }
     child = my_object_first_child(&self->base);
-    if (child == NULL) {
-        return NULL;
-    }
-    return MY_CONTAINER_OF(child, my_game_obj, base);
+    return child != NULL ? MY_CONTAINER_OF(child, my_game_obj, base) : NULL;
 }
 
 my_game_obj* my_game_obj_next_sibling(const my_game_obj* self) {
@@ -108,10 +116,30 @@ my_game_obj* my_game_obj_next_sibling(const my_game_obj* self) {
         return NULL;
     }
     sibling = my_object_next_sibling(&self->base);
-    if (sibling == NULL) {
-        return NULL;
+    return sibling != NULL ? MY_CONTAINER_OF(sibling, my_game_obj, base) : NULL;
+}
+
+int my_game_obj_activate(my_game_obj* self) {
+    int ret;
+
+    if (!my_game_obj_valid(self)) {
+        return MY_EINVAL;
     }
-    return MY_CONTAINER_OF(sibling, my_game_obj, base);
+    if (self->base.flags & MY_GO_F_INITED) {
+        return MY_OK;
+    }
+    if (self->ops == NULL || self->ops->init == NULL) {
+        self->base.flags |= MY_GO_F_INITED;
+        return MY_OK;
+    }
+    self->base.flags |= MY_GO_F_INITED;
+    ret = self->ops->init(self);
+    if (ret != MY_OK) {
+        self->base.flags &= ~MY_GO_F_INITED;
+        return ret;
+    }
+    my_event_pick_invalidate();
+    return MY_OK;
 }
 
 int my_game_obj_add_child(my_game_obj* parent, my_game_obj* child) {
@@ -121,14 +149,59 @@ int my_game_obj_add_child(my_game_obj* parent, my_game_obj* child) {
         return MY_EINVAL;
     }
     ret = my_object_add_child(&parent->base, &child->base);
+    if (ret != MY_OK) {
+        return ret;
+    }
+    ret = my_game_obj_activate(child);
+    if (ret != MY_OK) {
+        /* 回滚链接，但保留调用者持有的引用。 */
+        my_object_get(&child->base);
+        (void)my_object_del_child(&child->base);
+        return ret;
+    }
+    my_game_obj_mark_dirty(child);
+    my_event_pick_invalidate();
+    return MY_OK;
+}
+
+int my_game_obj_del_child(my_game_obj* child) {
+    int ret;
+
+    if (!my_game_obj_valid(child)) {
+        return MY_EINVAL;
+    }
+    ret = my_object_del_child(&child->base);
     if (ret == MY_OK) {
-        my_game_obj_mark_dirty(child);
+        my_event_pick_invalidate();
     }
     return ret;
 }
 
+int my_game_obj_flush(my_game_obj* self, float delta) {
+    if (!my_game_obj_valid(self) || self->ops == NULL ||
+        self->ops->flush == NULL) {
+        return MY_OK;
+    }
+    return self->ops->flush(self, delta);
+}
+
+void my_game_obj_render(my_game_obj* self) {
+    if (my_game_obj_valid(self) && self->ops != NULL &&
+        self->ops->render != NULL) {
+        self->ops->render(self);
+    }
+}
+
+int my_game_obj_event(my_game_obj* self, my_event* ev) {
+    if (!my_game_obj_valid(self) || self->ops == NULL ||
+        self->ops->event == NULL) {
+        return MY_EV_CONTINUE;
+    }
+    return self->ops->event(self, ev);
+}
+
 /* --------------------------------------------------------------------------
- * 世界变换：局部矩阵 -> 世界矩阵
+ * 世界变换
  * -------------------------------------------------------------------------- */
 static void compose_world(my_game_obj* self, const my_game_obj* parent) {
     double rad = self->rz * MY_DEG2RAD;
@@ -136,7 +209,6 @@ static void compose_world(my_game_obj* self, const my_game_obj* parent) {
     double sn = sin(rad);
     my_mat2x3 local;
 
-    /* 局部矩阵 L = T(x,y) * R(rz) * S(sx,sy) */
     local.a = cs * self->sx;
     local.b = sn * self->sx;
     local.c = -sn * self->sy;
@@ -150,7 +222,6 @@ static void compose_world(my_game_obj* self, const my_game_obj* parent) {
         return;
     }
 
-    /* 世界矩阵 W = P * L */
     self->world.a = parent->world.a * local.a + parent->world.c * local.b;
     self->world.b = parent->world.b * local.a + parent->world.d * local.b;
     self->world.c = parent->world.a * local.c + parent->world.c * local.d;
@@ -160,7 +231,6 @@ static void compose_world(my_game_obj* self, const my_game_obj* parent) {
     self->world_z = parent->world_z + self->z;
 }
 
-/* 保证自身（含祖先）的世界变换是最新的 */
 static void ensure_world(my_game_obj* self) {
     my_game_obj* parent;
 
@@ -184,33 +254,25 @@ void my_game_obj_world_matrix(my_game_obj* self, my_mat2x3* out) {
 }
 
 double my_game_obj_world_x(my_game_obj* self) {
-    if (!my_game_obj_valid(self)) {
-        return 0.0;
-    }
+    if (!my_game_obj_valid(self)) return 0.0;
     ensure_world(self);
     return self->world.e;
 }
 
 double my_game_obj_world_y(my_game_obj* self) {
-    if (!my_game_obj_valid(self)) {
-        return 0.0;
-    }
+    if (!my_game_obj_valid(self)) return 0.0;
     ensure_world(self);
     return self->world.f;
 }
 
 double my_game_obj_world_z(my_game_obj* self) {
-    if (!my_game_obj_valid(self)) {
-        return 0.0;
-    }
+    if (!my_game_obj_valid(self)) return 0.0;
     ensure_world(self);
     return self->world_z;
 }
 
 double my_game_obj_world_rotation(my_game_obj* self) {
-    if (!my_game_obj_valid(self)) {
-        return 0.0;
-    }
+    if (!my_game_obj_valid(self)) return 0.0;
     ensure_world(self);
     return atan2(self->world.b, self->world.a) / MY_DEG2RAD;
 }
@@ -242,7 +304,6 @@ void my_game_obj_world_to_local(my_game_obj* self, double wx, double wy,
         return;
     }
     ensure_world(self);
-
     det = self->world.a * self->world.d - self->world.b * self->world.c;
     if (fabs(det) < 1e-12) {
         if (lx != NULL) *lx = 0.0;
@@ -251,7 +312,6 @@ void my_game_obj_world_to_local(my_game_obj* self, double wx, double wy,
     }
     dx = wx - self->world.e;
     dy = wy - self->world.f;
-
     if (lx != NULL) {
         *lx = (self->world.d * dx - self->world.c * dy) / det;
     }
@@ -270,7 +330,6 @@ int my_game_obj_contains(my_game_obj* self, double wx, double wy) {
         return 0;
     }
     my_game_obj_world_to_local(self, wx, wy, &lx, &ly);
-
     x0 = -self->anchor_x * self->width;
     y0 = -self->anchor_y * self->height;
     return lx >= x0 && lx <= x0 + self->width &&
@@ -280,37 +339,33 @@ int my_game_obj_contains(my_game_obj* self, double wx, double wy) {
 /* --------------------------------------------------------------------------
  * 构造
  * -------------------------------------------------------------------------- */
-int my_game_obj_init(my_game_obj* self, const my_object_ops* ops, const char* name,
-                     double width, double height) {
+int my_game_obj_init(my_game_obj* self, const my_game_obj_ops* ops,
+                     const char* name, double width, double height) {
     int ret;
 
     if (self == NULL) {
         return MY_EINVAL;
     }
-
-    ret = my_object_init(&self->base, ops != NULL ? ops : &g_game_obj_ops, name);
+    if (ops == NULL) {
+        ops = &g_game_obj_ops;
+    }
+    ret = my_object_init(&self->base,
+                         ops->type != NULL ? ops->type : &g_game_obj_type,
+                         name);
     if (ret != MY_OK) {
         return ret;
     }
 
-    self->x = 0.0;
-    self->y = 0.0;
-    self->z = 0.0;
+    self->ops = ops;
+    self->x = self->y = self->z = 0.0;
     self->rz = 0.0;
-    self->sx = 1.0;
-    self->sy = 1.0;
-
+    self->sx = self->sy = 1.0;
     self->width = width;
     self->height = height;
-
-    self->anchor_x = 0.5;
-    self->anchor_y = 0.5;
+    self->anchor_x = self->anchor_y = 0.5;
 
     self->render.texture = NULL;
-    self->render.r = 1.0;
-    self->render.g = 1.0;
-    self->render.b = 1.0;
-    self->render.a = 1.0;
+    self->render.r = self->render.g = self->render.b = self->render.a = 1.0;
     self->render.u0 = 0.0;
     self->render.v0 = 0.0;
     self->render.u1 = 1.0;
@@ -319,7 +374,6 @@ int my_game_obj_init(my_game_obj* self, const my_object_ops* ops, const char* na
     self->visible = 1;
     self->pickable = 1;
 
-    /* 世界矩阵先给单位阵，查询时会按脏标记重算 */
     self->world.a = 1.0;
     self->world.b = 0.0;
     self->world.c = 0.0;
@@ -328,13 +382,12 @@ int my_game_obj_init(my_game_obj* self, const my_object_ops* ops, const char* na
     self->world.f = 0.0;
     self->world_z = 0.0;
     self->world_dirty = 1;
-
     self->magic = MY_GAME_OBJ_MAGIC;
     return MY_OK;
 }
 
 my_game_obj* my_game_obj_new(const char* name, double width, double height) {
-    my_game_obj* self = (my_game_obj*)malloc(sizeof(*self));
+    my_game_obj* self = (my_game_obj*)calloc(1, sizeof(*self));
 
     if (self == NULL) {
         return NULL;
@@ -344,6 +397,40 @@ my_game_obj* my_game_obj_new(const char* name, double width, double height) {
         return NULL;
     }
     return self;
+}
+
+int my_world_valid(const my_world* self) {
+    return self != NULL && self->magic == MY_WORLD_MAGIC;
+}
+
+my_world* my_world_from_game_obj(my_game_obj* obj) {
+    if (!my_game_obj_valid(obj) || obj->base.type != &g_world_type) {
+        return NULL;
+    }
+    return MY_CONTAINER_OF(obj, my_world, base);
+}
+
+my_world* my_world_new(const char* name) {
+    my_world* self = (my_world*)calloc(1, sizeof(*self));
+
+    if (self == NULL) {
+        return NULL;
+    }
+    if (my_game_obj_init(&self->base, &g_world_ops, name, 0.0, 0.0) != MY_OK) {
+        free(self);
+        return NULL;
+    }
+    self->magic = MY_WORLD_MAGIC;
+    my_game_obj_set_visible(&self->base, 1);
+    my_game_obj_set_pickable(&self->base, 0);
+    my_game_obj_set_color(&self->base, 0.0, 0.0, 0.0, 0.0);
+    return self;
+}
+
+void my_world_destroy(my_world* self) {
+    if (my_world_valid(self)) {
+        my_object_destroy(&self->base.base);
+    }
 }
 
 /* --------------------------------------------------------------------------
@@ -360,7 +447,7 @@ void my_game_obj_set_z(my_game_obj* self, double z) {
     if (!my_game_obj_valid(self)) return;
     self->z = z;
     my_game_obj_mark_dirty(self);
-    my_event_pick_invalidate_obj(&self->base); /* z 决定拾取排序 */
+    my_event_pick_invalidate();
 }
 
 void my_game_obj_set_rotation(my_game_obj* self, double degrees) {
@@ -380,25 +467,21 @@ void my_game_obj_set_size(my_game_obj* self, double width, double height) {
     if (!my_game_obj_valid(self)) return;
     self->width = width;
     self->height = height;
-    my_event_pick_invalidate_obj(&self->base);
+    my_event_pick_invalidate();
 }
 
 void my_game_obj_set_anchor(my_game_obj* self, double anchor_x, double anchor_y) {
     if (!my_game_obj_valid(self)) return;
     self->anchor_x = anchor_x;
     self->anchor_y = anchor_y;
-    my_event_pick_invalidate_obj(&self->base);
+    my_event_pick_invalidate();
 }
 
-/* 纹理是强引用：先 get 新的，再 put 旧的（同一个纹理时也不会提前释放）。
- * 设置纹理时把 UV 重置为该纹理的内容矩形；POT 留白不会进入默认绘制区域。
- * 需要图集子矩形时，在 set_texture 之后调用 my_game_obj_set_uv。 */
 void my_game_obj_set_texture(my_game_obj* self, my_texture* texture) {
     int tex_w;
     int tex_h;
 
-    if (!my_game_obj_valid(self)) return;
-    if (self->render.texture == texture) return;
+    if (!my_game_obj_valid(self) || self->render.texture == texture) return;
     my_texture_get(texture);
     my_texture_put(self->render.texture);
     self->render.texture = texture;
@@ -407,9 +490,7 @@ void my_game_obj_set_texture(my_game_obj* self, my_texture* texture) {
     self->render.v0 = 0.0;
     self->render.u1 = 1.0;
     self->render.v1 = 1.0;
-    if (texture == NULL) {
-        return;
-    }
+    if (texture == NULL) return;
     tex_w = my_texture_tex_width(texture);
     tex_h = my_texture_tex_height(texture);
     if (tex_w > 0 && tex_h > 0) {
@@ -424,20 +505,18 @@ my_texture* my_game_obj_texture(const my_game_obj* self) {
     return my_game_obj_valid(self) ? self->render.texture : NULL;
 }
 
+static double clamp01(double v) {
+    if (v < 0.0) return 0.0;
+    if (v > 1.0) return 1.0;
+    return v;
+}
+
 void my_game_obj_set_color(my_game_obj* self, double r, double g, double b, double a) {
     if (!my_game_obj_valid(self)) return;
-    if (r < 0.0) r = 0.0;
-    if (r > 1.0) r = 1.0;
-    if (g < 0.0) g = 0.0;
-    if (g > 1.0) g = 1.0;
-    if (b < 0.0) b = 0.0;
-    if (b > 1.0) b = 1.0;
-    if (a < 0.0) a = 0.0;
-    if (a > 1.0) a = 1.0;
-    self->render.r = r;
-    self->render.g = g;
-    self->render.b = b;
-    self->render.a = a;
+    self->render.r = clamp01(r);
+    self->render.g = clamp01(g);
+    self->render.b = clamp01(b);
+    self->render.a = clamp01(a);
 }
 
 void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, double v1) {
@@ -450,29 +529,22 @@ void my_game_obj_set_uv(my_game_obj* self, double u0, double v0, double u1, doub
 
 void my_game_obj_set_flip(my_game_obj* self, int flip_x, int flip_y) {
     if (!my_game_obj_valid(self)) return;
-    if (flip_x) {
-        self->render.flags |= MY_RF_FLIP_X;
-    } else {
-        self->render.flags &= ~MY_RF_FLIP_X;
-    }
-    if (flip_y) {
-        self->render.flags |= MY_RF_FLIP_Y;
-    } else {
-        self->render.flags &= ~MY_RF_FLIP_Y;
-    }
+    if (flip_x) self->render.flags |= MY_RF_FLIP_X;
+    else self->render.flags &= ~MY_RF_FLIP_X;
+    if (flip_y) self->render.flags |= MY_RF_FLIP_Y;
+    else self->render.flags &= ~MY_RF_FLIP_Y;
 }
 
 void my_game_obj_set_alpha(my_game_obj* self, double alpha) {
-    if (!my_game_obj_valid(self)) return;
-    if (alpha < 0.0) alpha = 0.0;
-    if (alpha > 1.0) alpha = 1.0;
-    self->render.a = alpha;
+    if (my_game_obj_valid(self)) {
+        self->render.a = clamp01(alpha);
+    }
 }
 
 void my_game_obj_set_visible(my_game_obj* self, int visible) {
     if (!my_game_obj_valid(self)) return;
     self->visible = visible != 0;
-    my_event_pick_invalidate_obj(&self->base);
+    my_event_pick_invalidate();
 }
 
 int my_game_obj_visible(const my_game_obj* self) {
@@ -483,7 +555,7 @@ void my_game_obj_set_pickable(my_game_obj* self, int pickable) {
     if (!my_game_obj_valid(self)) return;
     if (self->pickable == (pickable != 0)) return;
     self->pickable = pickable != 0;
-    my_event_pick_invalidate_obj(&self->base);
+    my_event_pick_invalidate();
 }
 
 int my_game_obj_pickable(const my_game_obj* self) {

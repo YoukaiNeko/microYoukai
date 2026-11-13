@@ -68,8 +68,14 @@ Markdown 结构一致，减少跨模块阅读成本。
 /* 将 scene 压入场景栈。mode 必须为 ADDITIVE 或 MODAL。
  * 成功时接管调用者持有的 scene 引用；失败时调用者继续持有。
  * 返回 MY_OK、MY_EINVAL 或 MY_EBUSY。 */
-int my_game_push_scene(my_game* self, my_scene* scene, my_scene_mode mode);
+int my_stage_push(my_stage* self, my_scene* scene, my_scene_mode mode);
 ```
+
+alpha5.0 的所有权注释还应说明：
+
+- 行为表是 `my_game_obj_ops` 还是 `my_ui_node_ops`；
+- release 是否调用 `my_event_object_cleanup`；
+- 对象属于世界树、UI 树，还是仅被 scene 强引用。
 
 ## 2. API 命名
 

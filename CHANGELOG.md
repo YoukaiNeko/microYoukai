@@ -3,6 +3,60 @@
 本文件记录面向用户的版本变更。格式参考 Keep a Changelog，版本号遵循
 [docs/versioning.md](docs/versioning.md)。
 
+## [alpha5.0] - 2026-11-13
+
+### Added
+
+- `my_object_type`：`type_name` + `release`，`my_object` 收缩为纯类型系统。
+- `my_game_obj_ops`：世界对象的 init/flush/render/event 行为表。
+- `my_ui_node` 与 `my_ui_node_ops`：像素 UI 节点、绝对像素矩形、像素 z。
+- `my_world`：独立的 `my_game_obj` 世界根。
+- `my_scene` 上下文：强引用 world/ui/camera/view，不再继承 `my_game_obj`。
+- `my_stage`：轻量场景栈，支持 push/pop/replace、modal/additive、延迟切换。
+- UI 层 attach/detach：scene enter 时挂到 `window->ui_root`，leave 时摘除。
+- 场景自有 camera + fullscreen camera_view；additive 场景可独立相机。
+- `my_ui_dispatcher`：像素 UI 事件派发器，与世界派发器分离。
+- `my_renderer_draw_ui(my_ui_node*)`：像素 UI pass。
+- `my_renderer_draw_world(my_game_obj*)`：世界 pass。
+- `my_text` 改为 `my_ui_node`，尺寸直接使用 TTF 像素尺寸。
+- 截图检查：菜单、世界 HUD、modal 暂停层。
+
+### Changed
+
+- `my_window` 继承 `my_object`，私有持有 `my_ui* ui_root`；不再继承
+  `my_game_obj`。
+- `my_window` 的视口米数改为显式 `view_width` / `view_height`。
+- `my_scene_new` 创建 world + UI 层 + camera + view；`my_scene_new_ui` 创建
+  纯 UI modal 场景。
+- `my_scene` 的 world/ui/camera 不再作为 `my_object` 子节点。
+- `my_camera_view` 强引用 camera/world，默认 z=-1000，通过应用层事件路由
+  路由世界事件。
+- `my_input_attach` 改为挂到 `my_ui_dispatcher*`。
+- `my_object_add_child` 只做链接；分支包装函数负责 activate/拾取失效。
+- `my_object_free` 不再依赖事件系统；派生 release 调用
+  `my_event_object_cleanup()`。
+- demo 改为手动组装 window/renderer/stage/scene/UI/input/audio。
+- 版本号更新为 `alpha5.0`（`0x00050000`）。
+- README、API、场景、事件、相机、音频、性能、测试与版本文档同步重写。
+
+### Removed
+
+- `my_game`、`my_game_*` 全部 API。
+- 世界空间 `my_button`、`my_slider`（像素 UI 控件保留）。
+- `my_object_ops`。
+- `my_window` 的 `my_game_obj` 基类。
+- `my_scene` 的世界根身份。
+- `my_object` 的 `pick_version` 与行为回调。
+- `my_camera_view` 对 `my_scene` 的强引用。
+
+### Fixed
+
+- 修复 UI 文本/按钮依赖像素/米换算导致的布局抖动和重复 dirty。
+- 修复 modal 下层 UI 被隐藏、输入穿透和 camera_view 绑定错误。
+- 修复窗口监听器在 UI 派发器根下收不到 ESC/关闭事件的问题。
+- 修复场景自身监听器（滚轮缩放）在 world 派发器根下收不到事件的问题。
+- 修复 pause 对话框 z 高于标题文字导致遮挡的问题。
+
 ## [alpha4.3] - 2026-11-11
 
 ### Added

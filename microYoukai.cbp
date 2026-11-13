@@ -70,7 +70,9 @@
 		<Unit filename="include/game.h" />
 		<Unit filename="include/core/my_version.h" />
 		<Unit filename="include/core/my_object.h" />
+		<Unit filename="include/core/my_render_types.h" />
 		<Unit filename="include/core/my_game_obj.h" />
+		<Unit filename="include/core/my_ui_node.h" />
 		<Unit filename="include/core/my_texture.h" />
 		<Unit filename="include/core/my_sound.h" />
 		<Unit filename="include/core/my_music.h" />
@@ -81,16 +83,14 @@
 		<Unit filename="include/core/my_input.h" />
 		<Unit filename="include/core/my_window.h" />
 		<Unit filename="include/core/my_scene.h" />
+		<Unit filename="include/core/my_stage.h" />
 		<Unit filename="include/core/my_camera.h" />
 		<Unit filename="include/core/my_renderer.h" />
-		<Unit filename="include/game/my_button.h" />
-		<Unit filename="include/game/my_slider.h" />
 		<Unit filename="include/game/my_ui.h" />
 		<Unit filename="include/game/my_ui_label.h" />
 		<Unit filename="include/game/my_ui_button.h" />
 		<Unit filename="include/game/my_ui_slider.h" />
 		<Unit filename="include/game/my_camera_view.h" />
-		<Unit filename="include/game/my_game.h" />
 		<Unit filename="test/demo/main.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -112,6 +112,12 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_object.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_ui_node.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="src/my_ui_event.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_game_obj.c">
@@ -148,16 +154,13 @@
 		<Unit filename="src/my_scene.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="src/my_stage.c">
+			<Option compilerVar="CC" />
+		</Unit>
 		<Unit filename="src/my_camera.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_renderer.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_button.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_slider.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_ui.c">
@@ -173,9 +176,6 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="src/my_camera_view.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_game.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Extensions>

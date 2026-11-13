@@ -1,7 +1,5 @@
 /* ===========================================================================
  * test/demo/demo_internal.h - demo 内部共享状态
- *
- * 只给 test/demo 下的 .c 使用，不属于引擎公共 API。
  * =========================================================================== */
 #ifndef MICRO_YOUKAI_DEMO_INTERNAL_H
 #define MICRO_YOUKAI_DEMO_INTERNAL_H
@@ -13,12 +11,12 @@
 typedef struct demo_app demo_app;
 
 struct demo_app {
-    my_game* game;
     my_window* window;
     my_renderer* renderer;
+    my_audio* audio;
     my_input* input;
-    my_camera* camera;
-    my_camera_view* view;
+    my_notifier* input_node;
+    my_stage* stage;
 
     my_font* font;
     my_font* font_big;
@@ -26,10 +24,16 @@ struct demo_app {
     my_listener* escape_listener;
     my_sound* click;
 
-    /* 屏幕空间 UI 根：primary 里的 camera_view 始终可见 */
+    /* 场景是弱引用；stage 拥有它们。 */
+    my_scene* menu_scene;
+    my_scene* play_scene;
+    my_scene* pause_scene;
+    my_scene* debug_scene;
+
     my_ui* menu_ui;
     my_ui* hud_ui;
     my_ui* pause_ui;
+
     my_ui_panel* menu_backdrop;
     my_ui_panel* pause_backdrop;
     my_ui_panel* pause_dialog;
@@ -46,11 +50,9 @@ struct demo_app {
     my_ui_button* pause_menu;
     my_ui_button* pause_quit;
 
-    /* 场景；栈拥有它们，app 只做弱引用 */
-    my_scene* menu_scene;
-    my_scene* play_scene;
-    my_scene* pause_scene;
-    my_scene* debug_scene;
+    my_camera* camera;              /* play 场景相机 */
+    my_camera_view* view;           /* play 场景显示区域 */
+    my_world* world;                /* play 世界 */
 
     my_game_obj* menu_orbs[3];
     my_game_obj* player;
@@ -67,6 +69,13 @@ struct demo_app {
     unsigned int hud_last_score;
     unsigned int hud_last_clicks;
     const char* shot_path;
+
+    unsigned long frame_count;
+    double dt;
+    double elapsed;
+    Uint64 last_counter;
+    int stop;
+    int frame_delay_ms;
 };
 
 const char* demo_find_font_path(void);
@@ -78,5 +87,16 @@ void demo_free(demo_app* app);
 void demo_camera_reset(demo_app* app);
 void demo_start_game(demo_app* app);
 void demo_pause_game(demo_app* app);
+void demo_toggle_debug(demo_app* app);
+void demo_return_to_menu(demo_app* app);
+
+int demo_step(demo_app* app);
+int demo_run_frames(demo_app* app, int frames);
+int demo_draw(demo_app* app);
+void demo_update(demo_app* app, double dt);
+void demo_dispatch_event(demo_app* app, my_event* ev);
+void demo_sync_focus(demo_app* app);
+void demo_quit(demo_app* app);
+int demo_should_close(demo_app* app);
 
 #endif /* MICRO_YOUKAI_DEMO_INTERNAL_H */

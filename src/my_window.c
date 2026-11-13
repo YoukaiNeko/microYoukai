@@ -1,13 +1,9 @@
 /* ===========================================================================
- * src/my_window.c —— 视口实现：SDL 窗口 + OpenGL 上下文 + 事件泵
- *
- * 职责边界：
- *   - 负责创建/持有 SDL_Window 与 SDL_GLContext，负责交换缓冲；
- *   - 负责把 SDL 事件翻译成引擎回调（业务侧看不到 SDL_Event）；
- *   - 负责"米 <-> 像素"换算（固定视口宽度，窗口变了就改 ppm）；
- *   - **不**负责渲染场景：渲染器将来只拿 ppm 和世界矩阵。
+ * src/my_window.c - SDL 窗口 + GL 上下文 + 像素 UI 输入泵
  * =========================================================================== */
 #include "core/my_window.h"
+
+#include "game/my_ui.h"
 
 #include <SDL2/SDL_opengl.h>
 
@@ -15,12 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 单窗口约束 */
 static my_window* g_current = NULL;
 
-/* --------------------------------------------------------------------------
- * 工具
- * -------------------------------------------------------------------------- */
 static char* my_strdup(const char* s) {
     size_t len;
     char* copy;
@@ -41,8 +33,7 @@ int my_window_valid(const my_window* self) {
 }
 
 /* --------------------------------------------------------------------------
- * 手柄：槽位表 + instance id 查找
- * SDL 的 ADDED 事件给的是设备索引，REMOVED/按钮/轴给的是 instance id。
+ * 手柄
  * -------------------------------------------------------------------------- */
 static int gamepad_slot_for_id(my_window* self, SDL_JoystickID id) {
     int i;
@@ -94,12 +85,11 @@ static int gamepad_open(my_window* self, int device_index) {
     id = joystick != NULL ? SDL_JoystickInstanceID(joystick) : (SDL_JoystickID)-1;
     if (id >= 0) {
         slot = gamepad_slot_for_id(self, id);
-        if (slot >= 0) {                /* 已经打开过，别重复占槽 */
+        if (slot >= 0) {
             SDL_GameControllerClose(pad);
             return slot;
         }
     }
-
     for (slot = 0; slot < MY_WINDOW_MAX_GAMEPADS; slot++) {
         if (self->gamepads[slot] == NULL) {
             break;
@@ -114,7 +104,6 @@ static int gamepad_open(my_window* self, int device_index) {
     return slot;
 }
 
-/* 仅用于 Windows 的 Xbox 兼容手柄兜底映射。 */
 #ifdef _WIN32
 static int text_contains_ci(const char* text, const char* needle) {
     size_t len;
@@ -135,9 +124,6 @@ static int text_contains_ci(const char* text, const char* needle) {
 }
 #endif
 
-/* SDL 2.0.22 自带的映射表未必包含第三方 Xbox 兼容手柄。对没有映射、
- * 但名字明显是 Xbox 系列的设备，补一个标准 DirectInput 布局的映射。
- * 只映射演示和常用玩法需要的左摇杆、面键、肩键、D-pad、Start/Back。 */
 static void gamepad_add_xbox_fallback_mapping(int device_index) {
 #ifdef _WIN32
     SDL_JoystickGUID guid;
@@ -152,7 +138,6 @@ static void gamepad_add_xbox_fallback_mapping(int device_index) {
         !text_contains_ci(name, "360")) {
         return;
     }
-
     guid = SDL_JoystickGetDeviceGUID(device_index);
     SDL_JoystickGetGUIDString(guid, guid_text, (int)sizeof(guid_text));
     (void)snprintf(mapping, sizeof(mapping),
@@ -169,7 +154,6 @@ static void gamepad_add_xbox_fallback_mapping(int device_index) {
 #endif
 }
 
-/* 先尝试 SDL 映射；没有映射的 Xbox 兼容手柄补一个兜底映射后再试。 */
 static int window_gamepads_open_device(my_window* self, int device_index) {
     if (!SDL_IsGameController(device_index)) {
         gamepad_add_xbox_fallback_mapping(device_index);
@@ -195,16 +179,13 @@ static void window_gamepads_init(my_window* self) {
     int count;
 
 #ifdef _WIN32
-    /* SDL 2.0.22 默认启用 RAWINPUT 手柄驱动；该驱动在 Windows XP 上
-     * 无法枚举设备（SDL issue #6400），而本引擎最多支持 4 个手柄，
-     * 不需要 RAWINPUT。固定关闭，强制走 DirectInput/XInput。 */
     (void)SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_RAWINPUT, "0",
                                   SDL_HINT_OVERRIDE);
 #endif
 
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
         self->gamepads_ready = 0;
-        return;                         /* 没有手柄子系统不影响键鼠 */
+        return;
     }
     self->gamepads_ready = 1;
     SDL_GameControllerEventState(SDL_ENABLE);
@@ -248,36 +229,30 @@ const char* my_window_gamepad_name(const my_window* self, int slot) {
 }
 
 /* --------------------------------------------------------------------------
- * 视口尺寸刷新：像素变了 -> 米制视口高度按宽高比重算 -> 标脏
- * 注意：这里只改"窗口自己"的 width/height（视口米数），场景对象不受影响。
+ * 视口
  * -------------------------------------------------------------------------- */
 static void refresh_view(my_window* self, int pixel_width, int pixel_height) {
     if (pixel_width <= 0 || pixel_height <= 0) {
         return;
     }
-
     self->pixel_width = pixel_width;
     self->pixel_height = pixel_height;
-
-    self->base.width = self->view_width;
-    self->base.height = my_window_view_height(self);
-    my_game_obj_mark_dirty(&self->base);
+    self->view_height = self->view_width *
+                        (double)pixel_height / (double)pixel_width;
 }
 
 /* --------------------------------------------------------------------------
- * R6：引用归零时释放整块对象（GL -> 窗口 -> 名字 -> 对象本体）
+ * 生命周期
  * -------------------------------------------------------------------------- */
 static void window_release(my_object* self) {
-    my_game_obj* game;
-    my_window* window;
+    my_window* window = MY_CONTAINER_OF(self, my_window, base);
 
-    game = MY_CONTAINER_OF(self, my_game_obj, base);
-    window = MY_CONTAINER_OF(game, my_window, base);
-
+    if (window->ui_root != NULL) {
+        my_ui_destroy(window->ui_root);
+        window->ui_root = NULL;
+    }
     window_gamepads_free(window);
-
-    /* 派发器先走一步：它可能还握着 focus/hover/pressed 的弱引用 */
-    my_dispatcher_free(&window->input);
+    my_ui_dispatcher_free(&window->input);
 
     if (window->gl != NULL) {
         SDL_GL_DeleteContext(window->gl);
@@ -295,24 +270,18 @@ static void window_release(my_object* self) {
     }
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 
+    my_event_object_cleanup(self);
     my_object_free(self);
 }
 
-static const my_object_ops g_window_ops = {
-    "my_window",
-    NULL,               /* init */
-    NULL,               /* flush */
-    NULL,               /* render */
-    window_release,
-    NULL,               /* event：窗口用监听器处理默认动作 */
+static const my_object_type g_window_type = {
+    "my_window", window_release
 };
 
-/* 窗口级默认动作：所有对象都不处理时才轮到它（优先级最低） */
 static int window_default_event(my_object* self, my_event* ev, void* userdata) {
     my_window* window = (my_window*)userdata;
 
     (void)self;
-    /* 捕获阶段先于焦点对象；ESC 必须留给业务，不能在这里提前关窗 */
     if (ev->phase == MY_EV_PHASE_CAPTURE) {
         return MY_EV_CONTINUE;
     }
@@ -327,12 +296,6 @@ static int window_default_event(my_object* self, my_event* ev, void* userdata) {
     return MY_EV_CONTINUE;
 }
 
-/* --------------------------------------------------------------------------
- * 构造
- * -------------------------------------------------------------------------- */
-
-/* 尝试创建“窗口 + GL 上下文”。samples > 0 时请求 MSAA。
- * 返回 1 成功，0 失败；失败时已清理窗口。 */
 static int window_try_create(my_window* self, const char* title,
                              int pixel_width, int pixel_height, int samples) {
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
@@ -372,7 +335,6 @@ static int window_gl_version_ok(void) {
 my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
     static const int sample_attempts[] = { 4, 2, 0 };
     my_window* self;
-    double view_height;
     int i;
     int created = 0;
     GLint actual_samples = 0;
@@ -395,7 +357,6 @@ my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
         return NULL;
     }
 
-    /* 先请求 4x MSAA，失败依次退到 2x、关闭。老驱动/XP 上不会因此起不来。 */
     for (i = 0; i < (int)(sizeof(sample_attempts) / sizeof(sample_attempts[0]));
          i++) {
         if (window_try_create(self, title, pixel_width, pixel_height,
@@ -418,30 +379,36 @@ my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
         return NULL;
     }
 
-    /* 以驱动实际给到的样本数为准，而不是请求值。 */
     glGetIntegerv(GL_SAMPLES, &actual_samples);
     self->msaa_samples = actual_samples > 0 ? (int)actual_samples : 0;
     self->vsync = SDL_GL_SetSwapInterval(1) == 0;
-
     self->pixel_width = pixel_width;
     self->pixel_height = pixel_height;
     self->view_width = MY_WINDOW_DEFAULT_VIEW_WIDTH;
-    view_height = self->view_width * (double)pixel_height / (double)pixel_width;
+    self->view_height = self->view_width * (double)pixel_height / (double)pixel_width;
+    self->magic = MY_WINDOW_MAGIC;
 
-    if (my_game_obj_init(&self->base, &g_window_ops, title,
-                         self->view_width, view_height) != MY_OK) {
+    if (my_object_init(&self->base, &g_window_type, title) != MY_OK) {
         SDL_GL_DeleteContext(self->gl);
         SDL_DestroyWindow(self->window);
         free(self);
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         return NULL;
     }
-
     self->title = my_strdup(title);
-    self->magic = MY_WINDOW_MAGIC;
 
-    my_dispatcher_init(&self->input, self);
-    (void)my_object_listen(&self->base.base,
+    my_ui_dispatcher_init(&self->input, self);
+    self->ui_root = my_ui_new(self);
+    if (self->ui_root == NULL) {
+        my_window_destroy(self);
+        SDL_SetError("my_window_new: cannot create the UI root");
+        return NULL;
+    }
+    self->ui_root->base.z = 0.0;
+    self->ui_root->base.world_z = 0.0;
+    my_ui_dispatcher_set_root(&self->input, &self->ui_root->base);
+
+    (void)my_object_listen(&self->base,
                            MY_EV_MASK(MY_EV_QUIT) | MY_EV_MASK(MY_EV_KEY_DOWN),
                            -1000, window_default_event, self);
     window_gamepads_init(self);
@@ -451,27 +418,24 @@ my_window* my_window_new(const char* title, int pixel_width, int pixel_height) {
 }
 
 void my_window_destroy(my_window* self) {
-    if (!my_window_valid(self)) {
-        return;
+    if (my_window_valid(self)) {
+        my_object_destroy(&self->base);
     }
-    /* R8：窗口是场景树根，销毁它会连同子树一起走 */
-    my_object_destroy(&self->base.base);
 }
 
-/* --------------------------------------------------------------------------
- * 帧循环
- * -------------------------------------------------------------------------- */
 void my_window_request_close(my_window* self) {
-    if (!my_window_valid(self) || self->close_requested) {
-        return;
+    if (my_window_valid(self)) {
+        self->close_requested = 1;
     }
-    self->close_requested = 1;
 }
 
 int my_window_should_close(my_window* self) {
     return my_window_valid(self) ? self->close_requested : 1;
 }
 
+/* --------------------------------------------------------------------------
+ * 事件泵
+ * -------------------------------------------------------------------------- */
 static void event_begin(my_event* ev, my_window* self, int type) {
     memset(ev, 0, sizeof(*ev));
     ev->type = type;
@@ -487,10 +451,11 @@ static void push_pointer(my_window* self, int type, int px, int py,
     event_begin(&ev, self, type);
     ev.px = (double)px;
     ev.py = (double)py;
+    ev.flags |= MY_EVF_HAS_PIXEL;
     my_window_pixel_to_world(self, px, py, &ev.wx, &ev.wy);
     ev.button = button;
     ev.pressed = pressed;
-    my_dispatcher_push(&self->input, &ev);
+    my_ui_dispatcher_push(&self->input, &ev);
 }
 
 int my_window_pump(my_window* self) {
@@ -508,47 +473,39 @@ int my_window_pump(my_window* self) {
         switch (e.type) {
         case SDL_QUIT:
             event_begin(&ev, self, MY_EV_QUIT);
-            my_dispatcher_push(&self->input, &ev);
+            my_ui_dispatcher_push(&self->input, &ev);
             break;
 
         case SDL_WINDOWEVENT:
             switch (e.window.event) {
             case SDL_WINDOWEVENT_CLOSE:
                 event_begin(&ev, self, MY_EV_QUIT);
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
                 break;
-
             case SDL_WINDOWEVENT_RESIZED:
             case SDL_WINDOWEVENT_SIZE_CHANGED:
                 refresh_view(self, e.window.data1, e.window.data2);
                 event_begin(&ev, self, MY_EV_RESIZE);
                 ev.px = (double)e.window.data1;
                 ev.py = (double)e.window.data2;
-                ev.wx = self->view_width;
-                ev.wy = my_window_view_height(self);
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
                 break;
-
             case SDL_WINDOWEVENT_FOCUS_GAINED:
                 event_begin(&ev, self, MY_EV_FOCUS_IN);
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
                 break;
-
             case SDL_WINDOWEVENT_FOCUS_LOST:
                 event_begin(&ev, self, MY_EV_FOCUS_OUT);
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
                 break;
-
             case SDL_WINDOWEVENT_ENTER:
                 event_begin(&ev, self, MY_EV_WINDOW_ENTER);
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
                 break;
-
             case SDL_WINDOWEVENT_LEAVE:
                 event_begin(&ev, self, MY_EV_WINDOW_LEAVE);
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
                 break;
-
             default:
                 break;
             }
@@ -563,20 +520,19 @@ int my_window_pump(my_window* self) {
             ev.repeat = e.key.repeat;
             ev.mods = (int)SDL_GetModState();
             ev.pressed = e.type == SDL_KEYDOWN;
-            my_dispatcher_push(&self->input, &ev);
+            my_ui_dispatcher_push(&self->input, &ev);
             break;
 
         case SDL_TEXTINPUT:
             event_begin(&ev, self, MY_EV_TEXT);
             strncpy(ev.text, e.text.text, MY_EV_TEXT_MAX - 1u);
             ev.text[MY_EV_TEXT_MAX - 1u] = '\0';
-            my_dispatcher_push(&self->input, &ev);
+            my_ui_dispatcher_push(&self->input, &ev);
             break;
 
         case SDL_MOUSEMOTION:
             push_pointer(self, MY_EV_MOUSE_MOVE, e.motion.x, e.motion.y, 0, 0);
             break;
-
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             push_pointer(self,
@@ -594,21 +550,21 @@ int my_window_pump(my_window* self) {
             event_begin(&ev, self, MY_EV_WHEEL);
             ev.px = (double)mx;
             ev.py = (double)my_pos;
+            ev.flags |= MY_EVF_HAS_PIXEL;
             my_window_pixel_to_world(self, mx, my_pos, &ev.wx, &ev.wy);
             ev.wheel_x = (double)e.wheel.x;
             ev.wheel_y = (double)e.wheel.y;
-            my_dispatcher_push(&self->input, &ev);
+            my_ui_dispatcher_push(&self->input, &ev);
             break;
         }
 
         case SDL_CONTROLLERDEVICEADDED: {
-            int slot;
+            int slot = gamepad_open(self, (int)e.cdevice.which);
 
-            slot = gamepad_open(self, (int)e.cdevice.which);
             if (slot >= 0) {
                 event_begin(&ev, self, MY_EV_GAMEPAD_ADDED);
                 ev.gamepad = slot;
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
             }
             break;
         }
@@ -616,8 +572,6 @@ int my_window_pump(my_window* self) {
         case SDL_JOYDEVICEADDED: {
             int index = (int)e.jdevice.which;
 
-            /* 已识别的控制器走 SDL_CONTROLLERDEVICEADDED，避免重复打开。
-             * 只在这里处理“原本不是 GameController”的 Xbox 兼容设备。 */
             if (!SDL_IsGameController(index)) {
                 int slot;
 
@@ -627,7 +581,7 @@ int my_window_pump(my_window* self) {
                     if (slot >= 0) {
                         event_begin(&ev, self, MY_EV_GAMEPAD_ADDED);
                         ev.gamepad = slot;
-                        my_dispatcher_push(&self->input, &ev);
+                        my_ui_dispatcher_push(&self->input, &ev);
                     }
                 }
             }
@@ -635,14 +589,13 @@ int my_window_pump(my_window* self) {
         }
 
         case SDL_CONTROLLERDEVICEREMOVED: {
-            int slot;
+            int slot = gamepad_slot_for_id(self, (SDL_JoystickID)e.cdevice.which);
 
-            slot = gamepad_slot_for_id(self, (SDL_JoystickID)e.cdevice.which);
             if (slot >= 0) {
                 gamepad_close_slot(self, slot);
                 event_begin(&ev, self, MY_EV_GAMEPAD_REMOVED);
                 ev.gamepad = slot;
-                my_dispatcher_push(&self->input, &ev);
+                my_ui_dispatcher_push(&self->input, &ev);
             }
             break;
         }
@@ -656,23 +609,19 @@ int my_window_pump(my_window* self) {
             ev.gamepad = gamepad_slot_for_id(self, e.cbutton.which);
             ev.gamepad_button = e.cbutton.button;
             ev.pressed = e.type == SDL_CONTROLLERBUTTONDOWN;
-            my_dispatcher_push(&self->input, &ev);
+            my_ui_dispatcher_push(&self->input, &ev);
             break;
 
         case SDL_CONTROLLERAXISMOTION: {
             double value = (double)e.caxis.value / 32767.0;
 
-            if (value < -1.0) {
-                value = -1.0;
-            }
-            if (value > 1.0) {
-                value = 1.0;
-            }
+            if (value < -1.0) value = -1.0;
+            if (value > 1.0) value = 1.0;
             event_begin(&ev, self, MY_EV_GAMEPAD_AXIS);
             ev.gamepad = gamepad_slot_for_id(self, e.caxis.which);
             ev.gamepad_axis = e.caxis.axis;
             ev.gamepad_value = value;
-            my_dispatcher_push(&self->input, &ev);
+            my_ui_dispatcher_push(&self->input, &ev);
             break;
         }
 
@@ -681,12 +630,16 @@ int my_window_pump(my_window* self) {
         }
     }
 
-    my_dispatcher_flush(&self->input);
+    my_ui_dispatcher_flush(&self->input);
     return count;
 }
 
-my_dispatcher* my_window_dispatcher(my_window* self) {
+my_ui_dispatcher* my_window_ui_dispatcher(my_window* self) {
     return my_window_valid(self) ? &self->input : NULL;
+}
+
+my_ui* my_window_ui_root(my_window* self) {
+    return my_window_valid(self) ? self->ui_root : NULL;
 }
 
 int my_window_make_current(my_window* self) {
@@ -710,10 +663,7 @@ int my_window_set_fullscreen(my_window* self, int on) {
     if (!my_window_valid(self) || self->window == NULL) {
         return MY_EINVAL;
     }
-
     if (on) {
-        /* 先试独占全屏；某些驱动/分辨率不支持 ChangeDisplaySettingsEx，
-         * 这时退回桌面全屏（无分辨率切换，Windows 上更可靠）。 */
         ret = SDL_SetWindowFullscreen(self->window, SDL_WINDOW_FULLSCREEN);
         if (ret != 0) {
             SDL_ClearError();
@@ -727,7 +677,6 @@ int my_window_set_fullscreen(my_window* self, int on) {
         return MY_EINVAL;
     }
     self->fullscreen = on != 0;
-
     SDL_GetWindowSize(self->window, &w, &h);
     refresh_view(self, w, h);
     return MY_OK;
@@ -774,7 +723,6 @@ void my_window_pixel_to_world(my_window* self, int px, int py,
         *world_x = (double)px / ppm;
     }
     if (world_y != NULL) {
-        /* 像素 y 向下、世界 y 向上，原点在左下角 */
         *world_y = (double)(self->pixel_height - py) / ppm;
     }
 }

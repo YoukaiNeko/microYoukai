@@ -1,11 +1,5 @@
 /* ===========================================================================
- * src/my_camera_view.c - 相机显示区域：UI 矩形、坐标映射与事件转发
- *
- * 职责：
- *   - 同步像素矩形与窗口尺寸；
- *   - 在屏幕像素坐标与世界坐标之间转换；
- *   - 将指针事件转换为世界事件并交给场景；
- *   - 设置相机 pass 的 viewport 与 scissor。
+ * src/my_camera_view.c - 相机显示区域：像素布局、坐标映射、事件桥
  * =========================================================================== */
 #include "game/my_camera_view.h"
 
@@ -37,23 +31,24 @@ static void camera_view_release(my_object* self) {
         my_object_unlisten(view->window_listener);
         view->window_listener = NULL;
     }
-    my_ui_widget_unlink(&view->base);
     my_camera_put(view->camera);
     view->camera = NULL;
-    my_scene_put(view->scene);
-    view->scene = NULL;
-    my_object_free(self);
+    if (view->world != NULL) {
+        my_object_put(&view->world->base.base);
+    }
+    view->world = NULL;
+    view->world_input = NULL;
+    my_ui_node_free(&view->base.base);
 }
 
-static int camera_view_event(my_object* self, my_event* ev);
+static const my_object_type g_camera_view_type = {
+    "my_camera_view", camera_view_release
+};
 
-static const my_object_ops g_camera_view_ops = {
-    "my_camera_view",
-    NULL,               /* init */
-    NULL,               /* flush */
-    NULL,               /* render：由 renderer 的 camera pass 绘制 scene */
-    camera_view_release,
-    camera_view_event,
+static int camera_view_event(my_ui_node* node, my_event* ev);
+
+static const my_ui_node_ops g_camera_view_ops = {
+    &g_camera_view_type, NULL, my_ui_widget_layout_node, camera_view_event
 };
 
 int my_camera_view_valid(const my_camera_view* self) {
@@ -66,7 +61,6 @@ int my_camera_view_valid(const my_camera_view* self) {
 static void camera_view_sync(my_ui_widget* self) {
     my_camera_view* view = MY_CONTAINER_OF(self, my_camera_view, base);
     my_window* window;
-    double ppm;
 
     if (!my_camera_view_valid(view) || view->base.ui == NULL) {
         return;
@@ -75,51 +69,22 @@ static void camera_view_sync(my_ui_widget* self) {
     if (!my_window_valid(window)) {
         return;
     }
-
     if (view->fullscreen) {
-        /* 全屏显示区域忽略 x/y/w/h，始终覆盖整个窗口。不修改 rect 本身，
-         * 以便关闭 fullscreen 时恢复原布局。 */
-        double save_x = view->base.rect.x;
-        double save_y = view->base.rect.y;
-        double save_ax = view->base.rect.ax;
-        double save_ay = view->base.rect.ay;
-
-        view->base.rect.x = 0.0;
-        view->base.rect.y = 0.0;
-        view->base.rect.ax = 0.0;
-        view->base.rect.ay = 0.0;
-        (void)my_ui_widget_apply(&view->base, (double)window->pixel_width,
-                                 (double)window->pixel_height);
-        view->base.rect.x = save_x;
-        view->base.rect.y = save_y;
-        view->base.rect.ax = save_ax;
-        view->base.rect.ay = save_ay;
-    } else {
-        (void)my_ui_widget_apply(&view->base, view->base.rect.w,
-                                 view->base.rect.h);
+        view->base.base.rect.x = 0.0;
+        view->base.base.rect.y = 0.0;
+        view->base.base.rect.w = (double)window->pixel_width;
+        view->base.base.rect.h = (double)window->pixel_height;
+        view->base.base.rect.ax = 0.0;
+        view->base.base.rect.ay = 0.0;
     }
-
-    ppm = my_window_ppm(window);
-    if (ppm <= 0.0) {
-        view->px = view->py = view->pw = view->ph = 0.0;
-        return;
-    }
-
-    /* my_ui_widget_apply 将锚点统一设为 (0,1)，因此 base.y 表示矩形上边缘。 */
-    view->px = view->base.base.x * ppm;
-    view->py = (double)window->pixel_height - view->base.base.y * ppm;
-    view->pw = view->base.base.width * ppm;
-    view->ph = view->base.base.height * ppm;
 }
 
 void my_camera_view_refresh(my_camera_view* self) {
     if (my_camera_view_valid(self)) {
-        camera_view_sync(&self->base);
+        my_ui_node_layout(&self->base.base);
     }
 }
 
-/* 全屏 view 在 resize 后可能尚未执行 my_ui_update。坐标换算与事件转发前
- * 执行一次布局同步，避免使用过期矩形。 */
 static void camera_view_ensure_layout(my_camera_view* self) {
     my_window* window;
 
@@ -131,14 +96,12 @@ static void camera_view_ensure_layout(my_camera_view* self) {
     if (!my_window_valid(window)) {
         return;
     }
-    if (fabs(self->pw - (double)window->pixel_width) > 0.5 ||
-        fabs(self->ph - (double)window->pixel_height) > 0.5) {
-        camera_view_sync(&self->base);
+    if (fabs(self->base.base.pw - (double)window->pixel_width) > 0.5 ||
+        fabs(self->base.base.ph - (double)window->pixel_height) > 0.5) {
+        my_ui_node_layout(&self->base.base);
     }
 }
 
-/* 窗口失焦或指针离开窗口时，场景可能仍保留 hover 或 pressed 状态。
- * 必须清理，否则恢复焦点后可能继续拖动已失效的目标。 */
 static int camera_view_window_event(my_object* self, my_event* ev,
                                     void* userdata) {
     my_camera_view* view = (my_camera_view*)userdata;
@@ -154,10 +117,10 @@ static int camera_view_window_event(my_object* self, my_event* ev,
             copy.flags = 0;
             copy.target = NULL;
             (void)view->event_fn(view, &copy, view->event_userdata);
-        } else if (my_scene_valid(view->scene)) {
-            my_dispatcher_clear_pointer(my_scene_dispatcher(view->scene));
+        } else if (view->world_input != NULL) {
+            my_dispatcher_clear_pointer(view->world_input);
             if (ev->type == MY_EV_FOCUS_OUT) {
-                my_dispatcher_set_focus(my_scene_dispatcher(view->scene), NULL);
+                my_dispatcher_set_focus(view->world_input, NULL);
             }
         }
     }
@@ -165,13 +128,12 @@ static int camera_view_window_event(my_object* self, my_event* ev,
 }
 
 my_camera_view* my_camera_view_new(my_ui* ui, my_camera* camera,
-                                   my_scene* scene,
+                                   my_world* world,
                                    double x, double y, double w, double h) {
     my_camera_view* self;
 
-    if (!my_ui_valid(ui) || !my_camera_valid(camera) ||
-        !my_scene_valid(scene)) {
-        SDL_SetError("my_camera_view_new: invalid ui/camera/scene");
+    if (!my_ui_valid(ui) || !my_camera_valid(camera)) {
+        SDL_SetError("my_camera_view_new: invalid ui/camera");
         return NULL;
     }
     self = (my_camera_view*)calloc(1, sizeof(*self));
@@ -180,49 +142,46 @@ my_camera_view* my_camera_view_new(my_ui* ui, my_camera* camera,
     }
     if (my_ui_widget_init(&self->base, ui, &g_camera_view_ops,
                           "camera.view", camera_view_sync) != MY_OK) {
-        return NULL;                    /* init 失败时已释放 self */
+        return NULL;
     }
 
     self->camera = camera;
-    self->scene = scene;
     my_camera_get(camera);
-    my_scene_get(scene);
+    self->world = world;
+    if (world != NULL) {
+        my_object_get(&world->base.base);
+    }
     self->fullscreen = 0;
-    self->px = x;
-    self->py = y;
-    self->pw = w;
-    self->ph = h;
     self->magic = MY_CAMERA_VIEW_MAGIC;
 
-    self->base.rect.x = x;
-    self->base.rect.y = y;
-    self->base.rect.w = w;
-    self->base.rect.h = h;
-    self->base.rect.ax = 0.0;
-    self->base.rect.ay = 0.0;
+    self->base.base.rect.x = x;
+    self->base.base.rect.y = y;
+    self->base.base.rect.w = w;
+    self->base.base.rect.h = h;
+    self->base.base.rect.ax = 0.0;
+    self->base.base.rect.ay = 0.0;
 
-    /* 相机区域为透明命中面：不绘制自身，但必须接收指针事件。 */
-    my_game_obj_set_color(&self->base.base, 0.0, 0.0, 0.0, 0.0);
-    my_game_obj_set_pickable(&self->base.base, 1);
-    my_game_obj_set_z(&self->base.base, MY_CAMERA_VIEW_Z);
+    my_ui_node_set_alpha(&self->base.base, 0.0);
+    my_ui_node_set_pickable(&self->base.base, 1);
+    my_ui_node_set_z(&self->base.base, MY_CAMERA_VIEW_Z);
 
     self->window_listener = my_object_listen(
-        &ui->window->base.base,
+        &ui->window->base,
         MY_EV_MASK(MY_EV_FOCUS_OUT) | MY_EV_MASK(MY_EV_WINDOW_LEAVE),
         -500, camera_view_window_event, self);
 
-    camera_view_sync(&self->base);
+    my_ui_node_layout(&self->base.base);
     return self;
 }
 
 my_camera_view* my_camera_view_new_fullscreen(my_ui* ui, my_camera* camera,
-                                               my_scene* scene) {
-    my_camera_view* self = my_camera_view_new(ui, camera, scene,
+                                               my_world* world) {
+    my_camera_view* self = my_camera_view_new(ui, camera, world,
                                                0.0, 0.0, 0.0, 0.0);
 
     if (self != NULL) {
         self->fullscreen = 1;
-        camera_view_sync(&self->base);
+        my_ui_node_layout(&self->base.base);
     }
     return self;
 }
@@ -237,8 +196,8 @@ my_camera* my_camera_view_camera(my_camera_view* self) {
     return my_camera_view_valid(self) ? self->camera : NULL;
 }
 
-my_scene* my_camera_view_scene(my_camera_view* self) {
-    return my_camera_view_valid(self) ? self->scene : NULL;
+my_world* my_camera_view_world(my_camera_view* self) {
+    return my_camera_view_valid(self) ? self->world : NULL;
 }
 
 void my_camera_view_set_camera(my_camera_view* self, my_camera* camera) {
@@ -252,25 +211,32 @@ void my_camera_view_set_camera(my_camera_view* self, my_camera* camera) {
     my_camera_view_refresh(self);
 }
 
-void my_camera_view_set_scene(my_camera_view* self, my_scene* scene) {
-    if (!my_camera_view_valid(self) || self->scene == scene) {
+void my_camera_view_set_world(my_camera_view* self, my_world* world) {
+    if (!my_camera_view_valid(self) || self->world == world) {
         return;
     }
-    if (scene != NULL && !my_scene_valid(scene)) {
-        return;
+    if (world != NULL) {
+        my_object_get(&world->base.base);
     }
-    my_scene_get(scene);
-    my_scene_put(self->scene);
-    self->scene = scene;
+    if (self->world != NULL) {
+        my_object_put(&self->world->base.base);
+    }
+    self->world = world;
+}
+
+void my_camera_view_set_world_input(my_camera_view* self,
+                                    my_dispatcher* dispatcher) {
+    if (my_camera_view_valid(self)) {
+        self->world_input = dispatcher;
+    }
 }
 
 void my_camera_view_set_event_fn(my_camera_view* self,
                                  my_camera_view_event_fn fn, void* userdata) {
-    if (!my_camera_view_valid(self)) {
-        return;
+    if (my_camera_view_valid(self)) {
+        self->event_fn = fn;
+        self->event_userdata = fn != NULL ? userdata : NULL;
     }
-    self->event_fn = fn;
-    self->event_userdata = fn != NULL ? userdata : NULL;
 }
 
 my_camera_view_event_fn my_camera_view_get_event_fn(const my_camera_view* self) {
@@ -283,18 +249,18 @@ void my_camera_view_set_rect(my_camera_view* self, double x, double y,
         return;
     }
     self->fullscreen = 0;
-    self->base.rect.x = x;
-    self->base.rect.y = y;
-    self->base.rect.w = w;
-    self->base.rect.h = h;
+    self->base.base.rect.x = x;
+    self->base.base.rect.y = y;
+    self->base.base.rect.w = w;
+    self->base.base.rect.h = h;
     my_camera_view_refresh(self);
 }
 
 void my_camera_view_set_anchor(my_camera_view* self, double ax, double ay) {
     if (my_camera_view_valid(self)) {
         self->fullscreen = 0;
-        self->base.rect.ax = ax;
-        self->base.rect.ay = ay;
+        self->base.base.rect.ax = ax;
+        self->base.base.rect.ay = ay;
         my_camera_view_refresh(self);
     }
 }
@@ -302,17 +268,6 @@ void my_camera_view_set_anchor(my_camera_view* self, double ax, double ay) {
 void my_camera_view_set_fullscreen(my_camera_view* self, int on) {
     if (!my_camera_view_valid(self)) {
         return;
-    }
-    if (self->fullscreen && on == 0 && self->base.ui != NULL &&
-        my_window_valid(self->base.ui->window) &&
-        (self->base.rect.w <= 0.0 || self->base.rect.h <= 0.0)) {
-        /* 关闭 fullscreen 且不存在显式矩形时，使用当前窗口尺寸。 */
-        self->base.rect.x = 0.0;
-        self->base.rect.y = 0.0;
-        self->base.rect.w = (double)self->base.ui->window->pixel_width;
-        self->base.rect.h = (double)self->base.ui->window->pixel_height;
-        self->base.rect.ax = 0.0;
-        self->base.rect.ay = 0.0;
     }
     self->fullscreen = on != 0;
     my_camera_view_refresh(self);
@@ -328,10 +283,10 @@ void my_camera_view_pixel_rect(my_camera_view* self, double* px, double* py,
         return;
     }
     camera_view_ensure_layout(self);
-    if (px != NULL) *px = self->px;
-    if (py != NULL) *py = self->py;
-    if (pw != NULL) *pw = self->pw;
-    if (ph != NULL) *ph = self->ph;
+    if (px != NULL) *px = self->base.base.px;
+    if (py != NULL) *py = self->base.base.py;
+    if (pw != NULL) *pw = self->base.base.pw;
+    if (ph != NULL) *ph = self->base.base.ph;
 }
 
 /* --------------------------------------------------------------------------
@@ -351,7 +306,7 @@ void my_camera_view_pixel_to_world(my_camera_view* self, double px, double py,
         return;
     }
     camera_view_ensure_layout(self);
-    if (self->pw <= 0.0 || self->ph <= 0.0 ||
+    if (self->base.base.pw <= 0.0 || self->base.base.ph <= 0.0 ||
         !my_camera_valid(self->camera)) {
         if (wx != NULL) *wx = 0.0;
         if (wy != NULL) *wy = 0.0;
@@ -359,10 +314,10 @@ void my_camera_view_pixel_to_world(my_camera_view* self, double px, double py,
     }
     camera = self->camera;
     visible_h = my_camera_view_height(camera);
-    visible_w = visible_h * self->pw / self->ph;
+    visible_w = visible_h * self->base.base.pw / self->base.base.ph;
 
-    vx = ((px - self->px) / self->pw - 0.5) * visible_w;
-    vy = (0.5 - (py - self->py) / self->ph) * visible_h;
+    vx = ((px - self->base.base.px) / self->base.base.pw - 0.5) * visible_w;
+    vy = (0.5 - (py - self->base.base.py) / self->base.base.ph) * visible_h;
     my_camera_view_to_world(camera, vx, vy, wx, wy);
 }
 
@@ -380,7 +335,7 @@ void my_camera_view_world_to_pixel(my_camera_view* self, double wx, double wy,
         return;
     }
     camera_view_ensure_layout(self);
-    if (self->pw <= 0.0 || self->ph <= 0.0 ||
+    if (self->base.base.pw <= 0.0 || self->base.base.ph <= 0.0 ||
         !my_camera_valid(self->camera)) {
         if (px != NULL) *px = 0.0;
         if (py != NULL) *py = 0.0;
@@ -388,14 +343,16 @@ void my_camera_view_world_to_pixel(my_camera_view* self, double wx, double wy,
     }
     camera = self->camera;
     visible_h = my_camera_view_height(camera);
-    visible_w = visible_h * self->pw / self->ph;
+    visible_w = visible_h * self->base.base.pw / self->base.base.ph;
     my_camera_world_to_view(camera, wx, wy, &vx, &vy);
 
     if (px != NULL) {
-        *px = self->px + (vx / visible_w + 0.5) * self->pw;
+        *px = self->base.base.px +
+              (vx / visible_w + 0.5) * self->base.base.pw;
     }
     if (py != NULL) {
-        *py = self->py + (0.5 - vy / visible_h) * self->ph;
+        *py = self->base.base.py +
+              (0.5 - vy / visible_h) * self->base.base.ph;
     }
 }
 
@@ -433,14 +390,17 @@ void my_camera_view_visible_rect(my_camera_view* self, double* x0, double* y0,
         if (y1 != NULL) *y1 = 0.0;
         return;
     }
-    my_camera_view_pixel_to_world(self, self->px, self->py, &ax, &ay);
-    my_camera_view_pixel_to_world(self, self->px + self->pw, self->py,
-                                  &bx, &by);
-    my_camera_view_pixel_to_world(self, self->px, self->py + self->ph,
+    camera_view_ensure_layout(self);
+    my_camera_view_pixel_to_world(self, self->base.base.px, self->base.base.py,
+                                  &ax, &ay);
+    my_camera_view_pixel_to_world(self, self->base.base.px + self->base.base.pw,
+                                  self->base.base.py, &bx, &by);
+    my_camera_view_pixel_to_world(self, self->base.base.px,
+                                  self->base.base.py + self->base.base.ph,
                                   &cx, &cy);
-    my_camera_view_pixel_to_world(self, self->px + self->pw,
-                                  self->py + self->ph, &dx, &dy);
-
+    my_camera_view_pixel_to_world(self, self->base.base.px + self->base.base.pw,
+                                  self->base.base.py + self->base.base.ph,
+                                  &dx, &dy);
     if (x0 != NULL) *x0 = min4(ax, bx, cx, dx);
     if (y0 != NULL) *y0 = min4(ay, by, cy, dy);
     if (x1 != NULL) *x1 = max4(ax, bx, cx, dx);
@@ -448,7 +408,7 @@ void my_camera_view_visible_rect(my_camera_view* self, double* x0, double* y0,
 }
 
 /* --------------------------------------------------------------------------
- * 网格 / 坐标轴
+ * 网格/坐标轴
  * -------------------------------------------------------------------------- */
 void my_camera_view_draw_grid(my_camera_view* self, my_renderer* renderer,
                               double spacing, double r, double g, double b,
@@ -471,12 +431,10 @@ void my_camera_view_draw_grid(my_camera_view* self, my_renderer* renderer,
     if (x1 <= x0 || y1 <= y0) {
         return;
     }
-
     step = spacing > 0.0 ? spacing : 1.0;
     while ((x1 - x0) / step > 48.0 || (y1 - y0) / step > 48.0) {
         step *= 2.0;
     }
-
     for (x = floor(x0 / step) * step; x <= x1 && count + 4 <= max_count;
          x += step) {
         lines[count++] = x;
@@ -507,7 +465,6 @@ void my_camera_view_draw_axes(my_camera_view* self, my_renderer* renderer) {
         return;
     }
     my_camera_view_visible_rect(self, &x0, &y0, &x1, &y1);
-
     if (y0 <= 0.0 && y1 >= 0.0) {
         axis[0] = x0;
         axis[1] = 0.0;
@@ -525,85 +482,68 @@ void my_camera_view_draw_axes(my_camera_view* self, my_renderer* renderer) {
 }
 
 /* --------------------------------------------------------------------------
- * 事件：屏幕坐标已经由窗口换算成像素，这里转成世界坐标再进 scene
+ * 事件桥
  * -------------------------------------------------------------------------- */
-static int forward_to_scene(my_camera_view* view, my_event* ev, int type,
-                            int map_pointer) {
+static int forward_world(my_camera_view* view, my_event* ev, int type,
+                         int map_pointer) {
     my_event copy = *ev;
 
     copy.type = type;
-    copy.flags = 0;
+    copy.flags = ev->flags & MY_EVF_HAS_PIXEL;
     copy.target = NULL;
     if (map_pointer) {
         my_camera_view_pixel_to_world(view, ev->px, ev->py,
                                       &copy.wx, &copy.wy);
     }
-    return my_scene_dispatch(view->scene, &copy);
-}
-
-/* 自定义出口：坐标换算规则和默认转发完全一致。 */
-static int forward_to_handler(my_camera_view* view, my_event* ev, int type,
-                              int map_pointer) {
-    my_event copy = *ev;
-
-    copy.type = type;
-    copy.flags = 0;
-    copy.target = NULL;
-    if (map_pointer) {
-        my_camera_view_pixel_to_world(view, ev->px, ev->py,
-                                      &copy.wx, &copy.wy);
+    if (view->event_fn != NULL) {
+        return view->event_fn(view, &copy, view->event_userdata);
     }
-    return view->event_fn(view, &copy, view->event_userdata);
+    if (view->world_input != NULL) {
+        return my_dispatcher_dispatch_now(view->world_input, &copy);
+    }
+    return MY_EV_CONTINUE;
 }
 
-static int camera_view_event(my_object* self, my_event* ev) {
-    my_camera_view* view = MY_CONTAINER_OF(self, my_camera_view, base.base.base);
-    int has_handler;
+static int camera_view_event(my_ui_node* node, my_event* ev) {
+    my_camera_view* view = MY_CONTAINER_OF(node, my_camera_view, base.base);
+    int has_target;
 
     if (!my_camera_view_valid(view) || !my_camera_valid(view->camera)) {
         return MY_EV_CONTINUE;
     }
-    has_handler = view->event_fn != NULL;
+    has_target = view->event_fn != NULL || view->world_input != NULL;
 
     if (ev->type == MY_EV_MOUSE_ENTER) {
-        /* 进入显示区域时先把指针位置换算成世界坐标，更新世界 hover */
-        if (has_handler) {
-            (void)forward_to_handler(view, ev, MY_EV_MOUSE_MOVE, 1);
-        } else if (my_scene_valid(view->scene)) {
-            (void)forward_to_scene(view, ev, MY_EV_MOUSE_MOVE, 1);
+        if (has_target) {
+            (void)forward_world(view, ev, MY_EV_MOUSE_MOVE, 1);
         }
         return MY_EV_CONSUMED;
     }
     if (ev->type == MY_EV_MOUSE_LEAVE) {
-        if (has_handler) {
-            (void)forward_to_handler(view, ev, MY_EV_MOUSE_LEAVE, 0);
-        } else if (my_scene_valid(view->scene)) {
-            my_dispatcher_clear_hover(my_scene_dispatcher(view->scene));
+        if (view->event_fn != NULL) {
+            (void)forward_world(view, ev, MY_EV_MOUSE_LEAVE, 0);
+        } else if (view->world_input != NULL) {
+            my_dispatcher_clear_hover(view->world_input);
         }
         return MY_EV_CONSUMED;
     }
     if (is_pointer_event(ev->type)) {
-        if (has_handler) {
-            (void)forward_to_handler(view, ev, ev->type, 1);
-        } else if (my_scene_valid(view->scene)) {
-            (void)forward_to_scene(view, ev, ev->type, 1);
+        if (has_target) {
+            (void)forward_world(view, ev, ev->type, 1);
         }
         return MY_EV_CONSUMED;
     }
     if (is_forwarded_key_event(ev->type)) {
-        if (has_handler) {
-            return forward_to_handler(view, ev, ev->type, 0);
+        if (has_target) {
+            return forward_world(view, ev, ev->type, 0);
         }
-        if (my_scene_valid(view->scene)) {
-            (void)forward_to_scene(view, ev, ev->type, 0);
-        }
-        return MY_EV_CONTINUE;          /* 让 ESC 等全局键继续冒泡到窗口 */
+        return MY_EV_CONTINUE;
     }
     if (ev->type == MY_EV_FOCUS_OUT) {
-        if (has_handler) {
-            (void)forward_to_handler(view, ev, ev->type, 0);
-        } else if (my_scene_valid(view->scene)) {
-            my_dispatcher_set_focus(my_scene_dispatcher(view->scene), NULL);
+        if (view->event_fn != NULL) {
+            (void)forward_world(view, ev, ev->type, 0);
+        } else if (view->world_input != NULL) {
+            my_dispatcher_set_focus(view->world_input, NULL);
         }
     }
     return MY_EV_CONTINUE;
@@ -619,15 +559,16 @@ int my_camera_view_begin_render(my_camera_view* self, my_renderer* renderer,
     }
     my_camera_view_refresh(self);
     return my_renderer_begin_camera(renderer, self->camera,
-                                    self->px, self->py, self->pw, self->ph,
+                                    self->base.base.px, self->base.base.py,
+                                    self->base.base.pw, self->base.base.ph,
                                     clear);
 }
 
-int my_camera_view_draw_scene(my_camera_view* self, my_renderer* renderer) {
-    if (!my_camera_view_valid(self) || !my_scene_valid(self->scene)) {
+int my_camera_view_draw_world(my_camera_view* self, my_renderer* renderer) {
+    if (!my_camera_view_valid(self) || !my_world_valid(self->world)) {
         return -MY_EINVAL;
     }
-    return my_renderer_draw_scene(renderer, self->scene);
+    return my_renderer_draw_world(renderer, &self->world->base);
 }
 
 void my_camera_view_end_render(my_camera_view* self, my_renderer* renderer) {
@@ -642,7 +583,7 @@ int my_camera_view_draw(my_camera_view* self, my_renderer* renderer) {
     if (my_camera_view_begin_render(self, renderer, 1) != MY_OK) {
         return -MY_EINVAL;
     }
-    count = my_camera_view_draw_scene(self, renderer);
+    count = my_camera_view_draw_world(self, renderer);
     my_camera_view_end_render(self, renderer);
     return count;
 }

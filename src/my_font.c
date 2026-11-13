@@ -1,7 +1,9 @@
 /* ===========================================================================
- * src/my_font.c —— TTF 字体加载
+ * src/my_font.c - TTF 字体加载
  * =========================================================================== */
 #include "core/my_font.h"
+
+#include "core/my_event.h"
 
 #include <stdlib.h>
 
@@ -15,16 +17,12 @@ static void font_release(my_object* self) {
         TTF_CloseFont(font->ttf);
         font->ttf = NULL;
     }
+    my_event_object_cleanup(&font->base);
     my_object_free(self);
 }
 
-static const my_object_ops g_font_ops = {
-    "my_font",
-    NULL,               /* init */
-    NULL,               /* flush */
-    NULL,               /* render */
-    font_release,
-    NULL,               /* event */
+static const my_object_type g_font_type = {
+    "my_font", font_release
 };
 
 int my_font_valid(const my_font* self) {
@@ -59,7 +57,7 @@ my_font* my_font_load(const char* path, int point_size) {
         SDL_SetError("my_font_load: out of memory");
         return NULL;
     }
-    if (my_object_init(&self->base, &g_font_ops, path) != MY_OK) {
+    if (my_object_init(&self->base, &g_font_type, path) != MY_OK) {
         TTF_CloseFont(ttf);
         free(self);
         SDL_SetError("my_font_load: out of memory");

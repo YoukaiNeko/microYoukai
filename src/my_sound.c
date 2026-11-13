@@ -3,6 +3,8 @@
  * =========================================================================== */
 #include "my_audio_internal.h"
 
+#include "core/my_event.h"
+
 #include <stdlib.h>
 
 static void sound_release(my_object* base) {
@@ -15,16 +17,12 @@ static void sound_release(my_object* base) {
     }
     self->chunk = NULL;
     self->magic = 0;
+    my_event_object_cleanup(base);
     my_object_free(base);
 }
 
-static const my_object_ops g_sound_ops = {
-    "my_sound",
-    NULL,               /* init */
-    NULL,               /* flush */
-    NULL,               /* render */
-    sound_release,
-    NULL,               /* event */
+static const my_object_type g_sound_type = {
+    "my_sound", sound_release
 };
 
 my_sound* my_sound_create(Mix_Chunk* chunk, const char* name, double duration,
@@ -38,7 +36,7 @@ my_sound* my_sound_create(Mix_Chunk* chunk, const char* name, double duration,
     if (self == NULL) {
         return NULL;
     }
-    if (my_object_init(&self->base, &g_sound_ops, name) != MY_OK) {
+    if (my_object_init(&self->base, &g_sound_type, name) != MY_OK) {
         free(self);
         return NULL;
     }

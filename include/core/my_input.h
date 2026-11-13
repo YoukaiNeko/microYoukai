@@ -1,5 +1,5 @@
 /* ===========================================================================
- * include/my_input.h —— 输入映射：原始事件 -> 具名动作
+ * include/my_input.h - 输入映射：原始事件 -> 具名动作
  *
  * 用途：把 "W 键" / "鼠标左键" 从游戏逻辑里拿掉，逻辑只认 move_x / fire 之类的动作。
  * 事件通过 dispatcher 的通知链进入（场景派发之前，UI 消费不掉）。
@@ -43,8 +43,8 @@ int my_input_bind_gamepad_axis(my_input* self, const char* action, int axis,
 void my_input_set_deadzone(my_input* self, double deadzone);
 double my_input_deadzone(const my_input* self);
 
-/* 挂到派发器的通知链；返回的节点用于摘链（dispatcher 销毁前必须先摘） */
-my_notifier* my_input_attach(my_input* self, my_dispatcher* dispatcher);
+/* 挂到窗口 UI 派发器的通知链；返回的节点用于摘链（dispatcher 销毁前必须先摘） */
+my_notifier* my_input_attach(my_input* self, my_ui_dispatcher* dispatcher);
 void my_input_detach(my_notifier* node);
 
 /* 每帧、pump 之前调用：清掉上一帧的 pressed/released 边沿 */

@@ -10,7 +10,7 @@
  *
  * 单例约束：
  *   - 一个进程只能有一个 my_audio，与窗口的单例约束一致；
- *   - my_game 自动创建一个 my_audio，通过 my_game_audio 获取；
+ *   - 应用显式创建并在每帧调用 my_audio_update；alpha5.0 不再有 my_game 单例；
  *   - 独立使用时必须自行调用 my_audio_update 回收已结束播放的引用。
  *
  * 线程模型：

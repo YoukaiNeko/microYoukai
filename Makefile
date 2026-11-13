@@ -59,7 +59,7 @@ endif
 PROJDIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 
 APP         := microYoukai
-APP_VERSION := alpha4.3
+APP_VERSION := alpha5.0
 SRCDIR      := src
 INCDIR := include
 OBJDIR := obj

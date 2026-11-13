@@ -1,5 +1,5 @@
 /* ===========================================================================
- * src/my_input.c —— 输入映射实现
+ * src/my_input.c - 输入映射实现
  * =========================================================================== */
 #include "core/my_input.h"
 
@@ -290,11 +290,11 @@ static int input_notifier(my_notifier* self, my_event* ev) {
     return MY_EV_CONTINUE;
 }
 
-my_notifier* my_input_attach(my_input* self, my_dispatcher* dispatcher) {
+my_notifier* my_input_attach(my_input* self, my_ui_dispatcher* dispatcher) {
     if (self == NULL || dispatcher == NULL) {
         return NULL;
     }
-    return my_dispatcher_notifier_add(dispatcher, 100, input_notifier, self);
+    return my_ui_dispatcher_notifier_add(dispatcher, 100, input_notifier, self);
 }
 
 void my_input_detach(my_notifier* node) {

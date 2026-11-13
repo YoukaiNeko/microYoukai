@@ -3,20 +3,20 @@
 ## 1. 当前版本
 
 ```text
-Version: alpha4.3
+Version: alpha5.0
 Status:  alpha
-Number:  0x00040300
+Number:  0x00050000
 ```
 
 公共定义位于 [`include/core/my_version.h`](../include/core/my_version.h)。
 
 ```c
-#define MY_VERSION_MAJOR  4
-#define MY_VERSION_MINOR  3
+#define MY_VERSION_MAJOR  5
+#define MY_VERSION_MINOR  0
 #define MY_VERSION_PATCH  0
 #define MY_VERSION_STATUS "alpha"
-#define MY_VERSION_STRING "alpha4.3"
-#define MY_VERSION_NUMBER 0x00040300
+#define MY_VERSION_STRING "alpha5.0"
+#define MY_VERSION_NUMBER 0x00050000
 ```
 
 运行时查询：
@@ -26,16 +26,7 @@ const char* my_version_string(void);
 unsigned int my_version_number(void);
 ```
 
-## 2. 版本字段语义
-
-| 字段 | 含义 | 当前值 |
-|---|---|---|
-| major | 不兼容 API 或架构变更 | 4 |
-| minor | 向后兼容的功能新增 | 3 |
-| patch | 向后兼容的修复 | 0 |
-| status | 发布阶段 | alpha |
-
-`MY_VERSION_NUMBER` 的编码为：
+## 2. 编号规则
 
 ```text
 0xMMmmpp
@@ -44,61 +35,60 @@ unsigned int my_version_number(void);
   pp = patch
 ```
 
-## 3. alpha 阶段约定
+alpha 阶段的版本号仍使用同一编码。alpha5.0 表示：
 
-alpha4.3 为 alpha 版本，允许以下变更：
+- 一次破坏性架构升级；
+- 公共 API 与 alpha4.x 不保证源码兼容；
+- 旧运行时 `my_game` 被移除；
+- 场景、窗口、UI 的所有权模型重新定义。
 
-- 公共 API 可能重命名或删除；
-- 行为语义可能调整；
-- ABI 不保证稳定；
-- 文档中的 `Current limitation` 可能在后续版本变化。
+## 3. alpha5.0 兼容性
 
-alpha 阶段的兼容性要求：
+允许的变更：
 
-1. 已记录在 CHANGELOG 的破坏性变更必须说明迁移方式；
-2. 公共头文件中的已删除函数不得继续出现在示例中；
-3. 对象所有权变更必须更新 `docs/api.md` 与相关模块文档；
-4. 新增公开 API 必须有注释、测试和文档。
+- 删除或重命名 alpha4.x 的公共类型/函数；
+- 调整结构体布局；
+- 调整所有权和引用计数契约；
+- 调整事件派发与渲染顺序；
+- 调整场景栈 API。
 
-## 4. 兼容性基线
+alpha5.0 明确移除：
 
-| 项目 | 基线 |
-|---|---|
-| C 标准 | GNU C11 (`-std=gnu11`) |
-| 图形 | OpenGL 1.4+ 固定管线，全部纹理为 2 的幂 |
-| 平台 | Windows XP+，POSIX |
-| 窗口 | 单窗口、单线程 |
-| 输入 | SDL2 键盘、鼠标、GameController |
-| 字体 | SDL2_ttf |
-| 图像 | SDL2_image |
-| 音频 | SDL2_mixer 2.0.4，单设备、单音乐流 |
+- `my_game`、`my_game_*`；
+- 世界空间 `my_button` / `my_slider`；
+- `my_object_ops`（拆分为 `my_object_type` + 分支 ops）；
+- `my_window` 的 `my_game_obj` 基类；
+- `my_scene` 的世界根身份；
+- `my_camera_view` 对 `my_scene` 的强引用。
 
-不支持的目标：
+alpha5.0 明确新增/替换：
 
-- OpenGL 1.1 / GDI Generic 硬件路径（引擎不自动回退；用户可自行提供 Mesa）；
-- 非 2 次幂纹理（引擎在加载时转换，调用者不要直接上传 NPOT）；
-- 多窗口；
-- 多线程渲染；
-- 多音频设备、任意循环点或 3D 音频（Current limitation）；
-- 离屏 FBO 与可替换渲染管线（Current limitation）。
+- `my_object_type`：`type_name` + `release`；
+- `my_game_obj_ops`、`my_ui_node_ops`；
+- `my_ui_node`；
+- `my_world`；
+- `my_scene` 上下文（world/ui/camera/view）；
+- `my_stage` 场景栈；
+- 世界派发器与 UI 派发器分离；
+- `my_renderer_draw_world` / `my_renderer_draw_ui(my_ui_node*)`。
 
-## 5. 发布检查清单
+## 4. 版本历史
 
-发布新版本前：
-
-1. 更新 `MY_VERSION_MAJOR/MINOR/PATCH/STATUS/STRING`；
-2. 更新 `README.md` 的版本与状态；
-3. 更新 `docs/README.md` 的版本；
-4. 更新 `CHANGELOG.md`；
-5. 执行 `docs/testing.md` 的全部质量门禁；
-6. 确认公共头文件可独立编译；
-7. 确认无运行期生命周期告警；
-8. 确认示例中的函数名与当前 API 一致。
-
-## 6. 版本历史
-
-| 版本 | 日期 | 说明 |
+| 版本 | 日期 | 主要变更 |
 |---|---|---|
+| alpha5.0 | 2026-11-13 | UI/世界分离；`my_object` 纯类型系统；window 私有 UI 根；scene 上下文 + stage；移除 `my_game` |
 | alpha4.3 | 2026-11-11 | OpenGL 1.4 固定管线；POT 纹理；XP 手柄修复；软件渲染交由部署层 |
-| alpha4.1 | 2026-11-07 | 音频子系统、性能评估、合批/裁剪、拾取缓存优化、UI 布局修复 |
-| alpha4.0 | 2026-11-06 | 场景栈、生命周期、场景 Demo、文档规范、版本 API |
+| alpha4.1 | 2026-11-07 | 音频子系统；场景栈；音频/输入集成 |
+| alpha3.x | - | UI 控件、相机显示区域、文本、事件派发 |
+| alpha1.x | - | 对象系统、窗口、渲染器、纹理、字体 |
+
+## 5. 兼容性检查
+
+提交前至少确认：
+
+- `my_version_string()` 与 `MY_VERSION_STRING` 一致；
+- `my_version_number()` 与头文件宏一致；
+- 所有公共头文件独立编译；
+- Debug/Release 构建无 warning；
+- `--autotest` 与 `--selftest` 通过；
+- README/docs 中的版本号同步。

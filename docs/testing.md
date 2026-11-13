@@ -1,6 +1,6 @@
 # 构建与测试规范
 
-本文定义 alpha4.3 的构建矩阵、测试分层与质量门禁。
+本文定义 alpha5.0 的构建矩阵、测试分层与质量门禁。
 
 ## 1. 构建矩阵
 
@@ -18,141 +18,92 @@ Windows 构建要求：
 - SDL2、SDL2_image、SDL2_ttf、SDL2_mixer、OpenGL 1.4+（固定管线、POT 纹理）；
 - 引擎链接 `-lopengl32`；需要软件渲染时由测试者手动把 Mesa DLL 放到 exe 旁。
 
-POSIX 构建要求：
-
-- `pkg-config` 可解析 `sdl2`、`SDL2_image`、`SDL2_ttf`、`SDL2_mixer`；
-- 链接 `-lGL`；软件渲染由 `LIBGL_ALWAYS_SOFTWARE=1` 等 Mesa 环境变量控制；
-- 字体路径可由 demo 的候选列表找到。
-
 ## 2. 测试分层
 
-### 2.1 编译检查
+### 2.1 编译门禁
 
-目标：
+- 引擎 Debug/Release 无 warning；
+- demo Debug/Release 无 warning；
+- 26 个公共头文件逐个独立编译：
 
-- Debug 与 Release 均无警告；
-- 静态库归档成功；
-- demo 链接成功；
-- 公共头文件可独立包含。
+```sh
+for h in $(find include -name '*.h'); do
+  gcc -std=gnu11 -Wall -Wextra -Iinclude \
+      $(pkg-config --cflags sdl2 SDL2_image SDL2_ttf SDL2_mixer) \
+      -fsyntax-only -x c "$h" || exit 1
+done
+```
 
-### 2.2 库加载自检：`--selftest`
+### 2.2 `--selftest`
 
 覆盖：
 
 - SDL video/audio 初始化；
-- OpenGL 上下文与版本字符串；
 - SDL2_image BMP 往返；
-- SDL2_ttf 字体加载与文字渲染；
-- SDL2_mixer 解码器与音频设备；
-- gettext/iconv；
-- 窗口事件循环与正常关闭。
+- SDL2_ttf 字体渲染；
+- SDL2_mixer 解码器与设备；
+- iconv/gettext；
+- OpenGL 上下文与版本；
+- 事件循环。
 
-输出要求：
+### 2.3 `--autotest`
 
-```text
-=== result: PASS (0 fail, 0 warn) ===
-```
+`--autotest` 在创建运行时对象之前把 `SDL_AUDIODRIVER` 设为 `dummy`（若调用者
+尚未设置），避免真实声卡/驱动影响测试稳定性。
 
-### 2.3 合成事件测试：`--autotest`
+alpha5.0 覆盖：
 
-覆盖范围：
+- `my_object` 纯类型系统：类型名、对象图、add/del/destroy；
+- `my_window` 继承 `my_object`，私有 UI 根不在窗口子节点中；
+- 场景上下文：world/ui/camera/view 所有权；
+- 场景 UI 层 attach/detach；
+- stage 延迟 replace、push、pop；
+- modal：`world == NULL`、下层暂停但 entered、UI 层保持、输入屏障；
+- additive：下层继续 update/input/render、各自 camera/view；
+- 像素 UI 命中、按钮点击、`camera_view` 把 ESC 转发到 stage；
+- 绘制 world + UI；
+- 根场景不可 pop、NORMAL 不可 push；
+- 临时 UI 层 attach/detach 与销毁；
+- 帧循环与关闭。
 
-| 领域 | 检查 |
-|---|---|
-| 场景生命周期 | enter/leave/pause/resume 幂等、update 跳过、计数 |
-| 场景栈 | 根替换、延迟应用、栈查询、重复 push、pop 根失败 |
-| modal | 下层暂停、输入屏障、多 modal 叠加、恢复 |
-| additive | 并行 update、输入自上而下、消费停止 |
-| 输入 | ESC、F3、UI 按钮、世界指针事件、焦点切换 |
-| 相机 | 跟随、坐标映射、view 绑定 |
-| 音频 | 设备格式、解码器、RWops 加载、通道播放/音量/暂停/停止、音乐播放/停止、静音降级 |
-| 渲染 | 同纹理对象合批、相机裁剪屏幕外对象、透明布局节点不中断批次 |
-| 纹理 | 非 2 次幂表面转 POT、内容尺寸/纹理尺寸、默认内容 UV |
-| 手柄 | Windows RAWINPUT 关闭、合成轴/按钮事件进入输入映射、释放清状态 |
-| 拾取 | 位置移动不重建缓存、z 变化触发重建 |
-| UI | 菜单/HUD/暂停显隐、按钮点击、全栈替换 |
-| 稳定性 | 16 轮 additive/modal 压栈弹栈、关闭清理 |
-| 截图 | 菜单、世界、modal、additive |
+### 2.4 视觉检查
 
-`--autotest` 在创建 `my_game` 之前设置 `SDL_AUDIODRIVER=dummy`（若调用者
-未显式设置），以便没有声卡的环境也能覆盖音频播放路径；音频不可用时测试
-会验证 `MY_ENODEV` 静音降级分支。
+demo 截图至少检查：
 
-输出要求：
-
-```text
-=== autotest: PASS (0 failures) ===
-```
-
-### 2.4 运行期检查
-
-运行 demo 并检查：
-
-- 不出现 `[my_object]` 生命周期告警；
-- 不出现 `[my_scene]` 或 `[my_game]` 内部告警；
-- ESC/F3/Pause/Resume/Main Menu 行为符合文档；
-- 音频输出存在时不出现爆音、持续失真或关闭时的解码器崩溃；
-- Debug 与 Release 均可启动、截图和退出。
+- 菜单 UI 文本、按钮、背景；
+- 世界 HUD 与 Pause 按钮；
+- modal 暂停对话框在 HUD 之上、世界之下变暗；
+- additive 调试层不与下层错位。
 
 ## 3. 质量门禁
 
-提交前必须执行：
+提交前：
 
-```bat
-win32sdk\MinGW\bin\mingw32-make.exe clean
-win32sdk\MinGW\bin\mingw32-make.exe demo-all -j4
-win32sdk\MinGW\bin\mingw32-make.exe autotest
-win32sdk\MinGW\bin\mingw32-make.exe selftest
+1. `make clean && make demo`：无 warning；
+2. `make demo-release`：无 warning；
+3. `--selftest`：0 fail / 0 warn；
+4. `--autotest`：0 failures；
+5. Release `--autotest`：0 failures；
+6. 26 个公共头文件独立编译；
+7. 文档版本与 `MY_VERSION_STRING` 一致。
+
+## 4. alpha5.0 当前结果
+
+```text
+Debug build           : clean, no warnings
+Release build         : clean, no warnings
+--selftest            : PASS (0 fail, 0 warn)
+--autotest (Debug)    : 95 checks, 0 failures
+--autotest (Release)  : 95 checks, 0 failures
+public headers        : 26/26 compile independently
+screenshots           : menu / play HUD / modal pause checked
 ```
 
-需要验证软件渲染时，手动把 Mesa 的 `opengl32.dll` 和 `dxtn.dll` 放到
-`test\demo\bin\Debug\`，再运行同一 exe；测试后删除这两个 DLL。
+## 5. 失败排查
 
-通过标准：
-
-1. `demo-all` 返回 0，且构建日志无 `warning:` 或 `error:`；
-2. `autotest` 返回 0，零失败；
-3. `selftest` 返回 0，零失败、零警告；
-4. 可选手动 Mesa 路径下 `--autotest` 也返回 0，且日志中的 `GL` 行为
-   Mesa / llvmpipe；
-5. 运行期无对象生命周期告警；
-6. README、API 文档与 CHANGELOG 已同步。
-
-## 4. 截图约定
-
-`--autotest` 输出到仓库根目录的 `obj/`：
-
-| 文件 | 内容 |
-|---|---|
-| `obj/scene-menu.png` | 开始菜单根场景 |
-| `obj/scene-world.png` | 游戏世界根场景 |
-| `obj/scene-modal.png` | 暂停 modal 覆盖世界 |
-| `obj/scene-additive.png` | additive 调试层 |
-
-截图用于人工检查层级、UI 可见性、相机映射和模板切换结果；自动化只检查
-文件写入成功。
-
-## 5. 失败排查顺序
-
-1. 公共头文件包含顺序或缺失 include；
-2. 对象所有权与 `destroy` / `put` 是否重复；
-3. 场景栈是否在回调中直接销毁；
-4. 相机 view 是否绑定到有效场景；
-5. UI 根是否被隐藏导致无法命中；
-6. OpenGL 驱动是否满足 1.4+；
-7. 运行目录是否包含 SDL2 / SDL2_mixer 运行期 DLL 与解码器 DLL；
-8. 音频资源是否在 `my_audio_free` 之前释放。
-
-## 6. alpha4.3 当前结果
-
-| 项目 | 结果 |
-|---|---|
-| Debug 构建 | 通过，无警告 |
-| Release 构建 | 通过，无警告 |
-| `--autotest`（dummy 音频） | 通过，186 项检查，0 失败 |
-| `--autotest`（真实音频设备） | 通过，186 项检查，0 失败 |
-| `--selftest` | 通过，0 失败、0 警告 |
-| Release `--autotest` | 通过，0 失败 |
-| 手动 Mesa 路径（exe 旁 `opengl32.dll`） | 通过，186 项检查，GL 3.0 Mesa / llvmpipe |
-| 系统 OpenGL | 通过，NVIDIA 4.6 |
-| 运行期生命周期告警 | 无 |
+- `my_window_new` 失败：先看 `SDL_GetError()`；GL 版本必须 >= 1.4；
+- 场景切换后指针失效：`push/replace` 成功后场景归 stage 所有，应用只保留弱引用；
+- UI 点击无效：确认 `my_ui_update(window->ui_root)` 在事件泵之前/上一帧已执行；
+- modal 下层仍响应：确认应用层事件路由遍历 stage，并在 modal 层停止；
+  modal 场景处于栈顶；
+- 退出时崩溃：确认释放顺序是 stage -> input -> audio -> renderer -> window。
