@@ -1,185 +1,133 @@
-# 场景与场景栈
+# 场景上下文与场景栈
 
-> Version: alpha5.0
-> Status: alpha
+> Version: alpha6.0
 
-alpha5.0 把“场景”定义为**游戏状态上下文**，而不是世界根：
+## 1. 场景拥有什么
 
 ```text
-my_scene (my_object)
-├── my_world*        世界根（my_game_obj）
-├── my_ui*           场景 UI 层
-├── my_camera*       场景相机
-├── my_camera_view*  场景显示区域（UI 节点）
-└── my_dispatcher    世界事件派发器
+my::Scene                     : my::EventTarget
+├── std::unique_ptr<World>      世界根
+│   └── Camera*                 默认相机（普通 GameObject）
+├── std::shared_ptr<Ui>         场景 UI 层
+│   └── CameraView*             一个或多个显示区域（观察）
+├── std::vector<CameraView*>    views()
+└── Dispatcher                  世界事件派发器
 ```
 
-对应头文件：
+- `Scene(Window&, std::string name, bool uiOnly = false)`；
+- `uiOnly = true` 时 world/camera/view 为 `nullptr`，适合 modal 对话框；
+- 默认 `Camera` 是 `World` 的子节点，`scene.camera()` 是观察指针；
+- `CameraView` 由 `Ui` 树拥有，`scene.view()` 返回默认显示区域；
+- `scene.createCamera()` / `scene.createView()` 可以创建多机位；
+- `Scene` 自身监听器（例如滚轮缩放）在 dispatcher 失败后收到目标阶段事件。
 
-- [`include/core/my_scene.h`](../include/core/my_scene.h)
-- [`include/core/my_stage.h`](../include/core/my_stage.h)
+## 2. 生命周期钩子
 
----
+```cpp
+class MainScene : public my::Scene {
+public:
+    explicit MainScene(my::Window& window)
+        : my::Scene(window, "main") {}
 
-## 1. 为什么 scene 不再是 world 根
-
-旧设计中 `my_scene` 同时是世界树根和生命周期对象，导致：
-
-- 世界对象的父链被迫接受一个非 `my_game_obj` 的根；
-- UI 控件也被迫挂在世界树上，需要像素/米换算；
-- 相机显示区域、场景栈和世界根耦合在一起。
-
-alpha5.0 的规则：
-
-- `my_world` 是独立的 `my_game_obj` 根；
-- `my_scene` 只是上下文，强引用 world/ui/camera；
-- world/ui/camera 不是 scene 的 `my_object` 子节点；
-- scene 销毁时显式释放它们。
-
-因此 `my_object_child_count(&scene->base) == 0` 是正常状态。
-
-## 2. 创建
-
-```c
-my_scene* scene = my_scene_new(window, "level");
-```
-
-自动创建：
-
-| 对象 | 默认 |
-|---|---|
-| `my_world` | 0 尺寸、不绘制自身、不参与拾取 |
-| `my_ui` | z=1000，未 attach |
-| `my_camera` | 视口中心，可见高度=窗口高度 |
-| `my_camera_view` | 全屏，属于场景 UI 层 |
-
-纯 UI modal：
-
-```c
-my_scene* pause = my_scene_new_ui(window, "pause");
-/* world == NULL, camera == NULL, view == NULL */
-```
-
-## 3. 生命周期
-
-`my_scene_ops`：
-
-```c
-struct my_scene_ops {
-    void (*enter)(my_scene* self);
-    void (*leave)(my_scene* self);
-    void (*pause)(my_scene* self);
-    void (*resume)(my_scene* self);
-    void (*update)(my_scene* self, double dt);
+    void onEnter() override;      // UI attach 之后
+    void onLeave() override;      // UI detach 之前
+    void onPause() override;
+    void onResume() override;
+    void onUpdate(double dt) override;
 };
+```
+
+`Scene::update(dt)` 只在 `entered && !paused` 时调用 `onUpdate`，并递增
+`updateCount()`。
+
+## 3. 场景栈
+
+```cpp
+my::Stage stage(window);
+
+stage.replace(std::make_unique<MenuScene>(window));  // NORMAL 根
+stage.apply();
+
+stage.push(std::make_unique<PauseScene>(window), my::SceneMode::Modal);
+stage.apply();
+
+stage.push(std::make_unique<DebugScene>(window), my::SceneMode::Additive);
+stage.apply();
+
+stage.pop();
+stage.apply();
 ```
 
 规则：
 
-- enter/leave 在进入/离开栈时各一次；
-- modal 覆盖时下层 scene 进入 pause，恢复时 resume；
-- update 只在 `entered && !paused` 时调用；
-- enter 时 UI 层 attach 到 `window->ui_root`；
-- leave 时 UI 层 detach；
-- pause 不 detach UI：modal 下方的 UI 仍要渲染。
+- `push` 只接受 `Additive` / `Modal`；
+- `replace` 接管新根场景；
+- 根场景不能 `pop`，返回 `false`；
+- 成功即接管 `unique_ptr`；失败时传入场景被销毁；
+- 切换在 `apply()` 生效；`apply()` 由应用在帧末调用；
+- stage 不做 update/draw/input，由应用遍历。
 
-## 4. 场景栈
+## 4. 模式
 
-`my_stage` 是轻量栈管理器：
-
-```c
-my_stage* stage = my_stage_new(window);
-my_stage_replace(stage, menu);    /* NORMAL 根 */
-my_stage_push(stage, pause, MY_SCENE_MODE_MODAL);
-my_stage_push(stage, debug, MY_SCENE_MODE_ADDITIVE);
-my_stage_pop(stage);
-my_stage_apply(stage);            /* 帧末统一应用 */
-```
-
-| 模式 | 下层 update | 下层渲染 | 下层输入 |
+| 模式 | 下层 update | 下层输入 | 绘制 |
 |---|---|---|---|
-| NORMAL | - | - | - |
-| ADDITIVE | 继续 | 继续 | 继续（未被消费时） |
-| MODAL | 暂停 | 继续 | 阻断 |
+| `Normal` | — | — | 根场景 |
+| `Additive` | 继续 | 继续（未被消费时） | `clear = false` 叠加 |
+| `Modal` | 暂停 | 阻断 | 下层继续渲染 |
 
-- `push` 只接受 ADDITIVE / MODAL；
-- 根场景用 `replace` 创建/替换；
-- 根场景不能 `pop`（`MY_EBUSY`）；
-- `push/replace` 成功即接管调用者持有的 scene 引用；
-- 切换在 `my_stage_apply()` 时生效，避免回调中销毁正在使用的场景。
+- 最上层 modal 及其上方场景构成活动输入区；
+- modal 下方场景保持 entered，但 paused；
+- additive 不暂停下层；
+- 应用层事件路由从栈顶向下，遇到 modal 停止。
 
-## 5. modal 与 world == NULL
-
-modal 场景可以只有 UI：
-
-```c
-my_scene* pause = my_scene_new_ui(window, "pause");
-my_ui* ui = my_scene_ui(pause);
-my_ui_panel* backdrop = my_ui_panel_new(ui, 0, 0, w, h, 0, 0, 0, 0.6);
-my_ui_node_set_pickable(&backdrop->base.base, 1);
-my_stage_push(stage, pause, MY_SCENE_MODE_MODAL);
-```
-
-运行时：
-
-- 下层 play scene 保持 entered；
-- play 被 pause，update 跳过；
-- play 的 world 继续绘制；
-- play 的 UI 层保持 attached；
-- 应用层输入路由从栈顶向下，遇到 modal 停止；
-- pause 场景销毁时只 detach 自己的 UI 层。
-
-## 6. additive 与多相机
-
-每个拥有 world 的 scene 自己持有 camera/view：
+## 5. UI 层 attach/detach
 
 ```text
-play scene    world + camera + fullscreen view   (clear=1)
-debug scene   world + camera + fullscreen view   (clear=0)
+Window
+└── Ui root
+    ├── Scene A UI layer   (attached, z = 1000)
+    └── Scene B UI layer   (attached, z = 1100)
 ```
 
-绘制循环：
+- 场景 enter 时 `window.uiRoot().attach(*scene.ui())`；
+- leave 时 `detach`；
+- 根只保存观察指针，场景层由 `Scene` 以 `shared_ptr` 拥有；
+- stage 按栈序设置图层 z：`1000 + index * 100`；
+- modal 下两层都保持 attached，渲染顺序由 z 决定。
 
-```c
-int first = 1;
-for (i = 0; i < my_stage_scene_count(stage); i++) {
-    my_scene* s = my_stage_scene_at(stage, i);
-    if (my_scene_world(s) == NULL || my_scene_view(s) == NULL) {
-        continue;
-    }
-    my_camera_view_begin_render(my_scene_view(s), renderer, first ? 1 : 0);
-    my_renderer_draw_world(renderer, &my_scene_world(s)->base);
-    my_camera_view_end_render(my_scene_view(s), renderer);
-    first = 0;
-}
+## 6. 多相机
+
+每个 world 场景默认创建一个 `Camera` 和一个 fullscreen `CameraView`：
+
+```cpp
+my::Camera* camera = scene.camera();       // World 的子节点
+my::CameraView* view = scene.view();       // 默认显示区域
 ```
 
-- additive 场景的 view 与下层重叠，但 `clear=0`，因此只叠加自己的世界；
-- 应用层按 z 序命中栈顶 view；事件从栈顶向下派发；
-- additive 场景可以用自己的 camera 跟随同一玩家，保证世界对齐。
+需要小地图/分屏时：
 
-## 7. UI 层 z
+```cpp
+my::Camera* minimap = scene.createCamera("minimap");
+minimap->setPosition(player->worldX(), player->worldY());
+minimap->setViewHeight(4.0);
 
-`my_stage` 在栈变化时设置：
-
-```text
-scene[0].ui.z = 1000
-scene[1].ui.z = 1100
-scene[2].ui.z = 1200
+my::CameraView& miniView =
+    scene.createView(*minimap, 10.0, 10.0, 200.0, 150.0);
 ```
 
-`my_camera_view` 在层内 z=-1000，普通控件 z>=0，因此：
+- `createCamera` 把相机挂到 world 下，world 拥有它；
+- `createView` 把显示区域挂到场景 UI 层，UI 层拥有它；
+- 同一个相机可以被多个 view 显示（通过 `CameraView::setCamera`）；
+- `scene.views()` 按创建顺序返回所有显示区域；
+- additive 场景可以拥有独立相机与 view；
+- `CameraView` 默认 z = -1000，控件 z >= 0。
 
-- 世界显示区域在层底部；
-- HUD/按钮在 world 上方；
-- 更高层的 UI 在低层 UI 上方；
-- modal backdrop 可以覆盖下层 HUD。
+## 7. 销毁顺序
 
-## 8. 释放顺序
+`Stage` 析构时：
 
-```c
-my_stage_free(stage);      /* 销毁所有 scene；scene leave 时 detach UI */
-my_window_destroy(window); /* 销毁私有 UI 根 */
-```
+1. 销毁待处理命令中的场景；
+2. 从栈顶向下 `leave()` 再销毁场景；
+3. 场景析构先清空 view 观察列表，再销毁 UI 层，最后由 world 销毁相机。
 
-必须先销毁 stage，再销毁 window。反过来会让已 attach 的 scene UI 层悬垂。
+`Window` 必须在 `Stage` 之后销毁，否则 UI 根会先于场景层消失。

@@ -1,6 +1,6 @@
 # microYoukai demo
 
-> Version: alpha5.0
+> Version: alpha6.0
 > Status: alpha
 
 This subproject is a normal consumer of the engine. It does **not** compile the
@@ -21,22 +21,23 @@ test\demo\bin\Debug\microYoukai.exe
 
 ## Runtime structure
 
-The demo no longer uses `my_game`. `demo_app.c` assembles:
+`demo_app.cpp` assembles the C++ runtime:
 
 ```text
-my_window
-my_renderer
-my_audio
-my_input        attached to window UI dispatcher
-my_stage
-├── menu scene  world + scene UI + camera/view
-├── play scene  world + HUD + camera/view
-├── pause scene UI only (modal, world == NULL)
-└── debug scene additive world + camera/view
+my::Window
+my::Renderer
+my::Audio
+my::Input          attached to Window UI dispatcher
+my::Stage
+├── MenuScene      world + scene UI + camera/view
+├── PlayScene      world + HUD + camera/view
+├── PauseScene     UI only (modal, world == nullptr)
+└── DebugScene     additive world + camera/view
 ```
 
-Each scene owns its UI layer. `my_scene_enter` attaches it to
-`window->ui_root`; `my_scene_leave` detaches it.
+Each scene is a `my::Scene` subclass and owns its UI layer. `Scene::enter()`
+attaches it to `window->uiRoot()`; `Scene::leave()` detaches it. All listeners
+and input attachments are RAII `my::Connection` members.
 
 ## Controls
 
@@ -57,32 +58,37 @@ R / gamepad Y              reset world
 microYoukai.exe                  run continuously
 microYoukai.exe --frames 300     run a fixed number of frames
 microYoukai.exe --shot out.png   save the first frame
+microYoukai.exe --scene play     start the play scene (also pause/debug)
 microYoukai.exe --autotest       object/UI/scene-stack tests
 microYoukai.exe --selftest       SDL/GL/font/audio smoke test
 ```
 
+Release Windows 构建使用 `-mwindows`（GUI 子系统），正常运行时不会弹出控制台。
+需要终端输出时使用 Debug 构建。
+
 ## What autotest covers
 
-- pure `my_object` type system and object graph;
-- `my_window` inherits `my_object`; private UI root is not a window child;
+- `EventTarget`/`GameObject` tree ownership, detach, world transforms, hit testing;
+- `Connection` listen/disconnect;
+- Window UI root ownership and dispatcher focus;
 - scene owns world/ui/camera/view;
 - UI layer attach/detach;
 - deferred stage replace/push/pop;
-- modal `world == NULL`, lower scene paused but rendered, input barrier;
+- modal `world == nullptr`, lower scene paused but rendered, input barrier;
 - additive lower scene update/input/render;
-- pixel UI picking and button clicks;
-- camera_view forwarding ESC to stage;
+- pixel UI picking, button clicks, label layout;
+- camera_view forwarding pointer input into world input;
 - world + UI drawing;
-- root pop / NORMAL push errors;
+- root pop / NORMAL push failures;
 - frame loop and shutdown.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `main.c` | command line |
-| `demo_app.c` | runtime, scenes, UI, frame loop |
-| `demo_autotest.c` | synthetic tests |
-| `demo_selftest.c` | SDL/GL/font/audio smoke test |
-| `demo_util.c` | font lookup and WAV synthesis |
-| `demo_internal.h` | shared demo state |
+| `main.cpp` | command line |
+| `demo_app.cpp` | runtime, scenes, UI, frame loop |
+| `demo_autotest.cpp` | synthetic tests |
+| `demo_selftest.cpp` | SDL/GL/font/audio smoke test |
+| `demo_util.cpp` | font lookup and WAV synthesis |
+| `demo_internal.hpp` | shared demo state |

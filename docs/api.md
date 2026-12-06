@@ -1,383 +1,414 @@
-# microYoukai alpha5.0 API 速查
+# microYoukai alpha6.0 C++ API 速查
 
 > Target: Windows XP+ / POSIX
-> Toolchain: SDL2 + OpenGL 1.4+（固定管线，POT 纹理）
+> Toolchain: C++14 + SDL2 + OpenGL 1.4+（固定管线，POT 纹理）
+> Namespace: `my`
 
 统一入口：
 
-```c
+```cpp
 #include "microYoukai.h"
 ```
 
-分层：
-
-- `core.h`：对象、世界、UI 节点、窗口、场景/舞台、渲染、音频、文字、事件、输入；
-- `game.h`：像素 UI 控件、相机显示区域。
+所有公共类型都位于 `namespace my`。对象由容器独占，资源由 `shared_ptr`
+共享，取消订阅由 `Connection` 自动完成；公共 API 不暴露 `new/delete`、
+`get/put` 或 C 结构体布局。
 
 ---
 
 ## 1. 类型树
 
 ```text
-my_object
-├── my_game_obj
-│   ├── my_world
-│   ├── my_camera
-│   └── world objects
-├── my_ui_node
-│   ├── my_ui
-│   ├── my_ui_widget
-│   │   ├── my_ui_panel
-│   │   ├── my_ui_label
-│   │   ├── my_ui_button
-│   │   ├── my_ui_slider
-│   │   └── my_camera_view
-│   └── my_text
-├── my_window
-├── my_scene
-└── my_stage
+my::EventTarget
+├── my::GameObject
+│   ├── my::World
+│   ├── my::Camera
+│   └── 玩法对象
+├── my::UiNode
+│   ├── my::Ui
+│   ├── my::Text
+│   └── my::UiWidget
+│       ├── my::UiPanel
+│       ├── my::UiLabel
+│       ├── my::UiButton
+│       ├── my::UiSlider
+│       └── my::CameraView
+├── my::Window
+└── my::Scene
 ```
 
 ---
 
-## 2. `my_object`
+## 2. `my::EventTarget`
 
-纯类型系统：引用计数、对象图、名字、private_data、监听器链表。
+只负责名字、事件监听器与虚函数 `onEvent()`；没有 `typeName()` 或父指针。
 
-```c
-typedef struct my_object_type {
-    const char* type_name;
-    void (*release)(my_object* self);
-} my_object_type;
+```cpp
+using Handler = std::function<bool(Event&)>;
 
-my_object* my_object_new(const my_object_type* type, const char* name);
-int  my_object_init(my_object* self, const my_object_type* type,
-                    const char* name);
-void my_object_get(my_object* self);
-void my_object_put(my_object* self);
-void my_object_destroy(my_object* self);
-void my_object_free(my_object* self);
-int  my_object_valid(const my_object* self);
+EventTarget(std::string name = {});
+virtual bool onEvent(Event& ev);
 
-int  my_object_add_child(my_object* parent, my_object* child);
-int  my_object_del_child(my_object* child);
-my_object* my_object_first_child(const my_object* self);
-my_object* my_object_next_sibling(const my_object* self);
-int  my_object_child_count(const my_object* self);
+Connection listen(EventType type, int priority, Handler handler);
+Connection listen(uint32_t mask, int priority, Handler handler);
+Connection listenCapture(EventType type, int priority, Handler handler);
 
-int  my_object_set_name(my_object* self, const char* name);
-const char* my_object_name(const my_object* self);
+const std::string& name() const;
+EventTarget& setName(std::string name);
 ```
 
-规则：
-
-- `add_child` 只做链接；分支包装函数负责 activate / 拾取失效；
-- `add_child` 成功即转移 child 的所有权；
-- `put` 归零时调用 `type->release`；release 必须释放整块对象；
-- release 应先调用 `my_event_object_cleanup()` 清理监听器/派发器弱引用；
-- `my_object_free()` 只释放名字和对象本体。
+监听器按 priority 从高到低执行；`Connection` 析构、`disconnect()` 或重新赋值
+都会安全摘除。对象析构后 `Connection` 仍可安全销毁。
 
 ---
 
-## 3. `my_game_obj`
+## 3. `my::GameObject`
 
 2D 世界对象；单位米。
 
-```c
-typedef struct my_game_obj_ops {
-    const my_object_type* type;
-    int  (*init)(my_game_obj* self);
-    int  (*flush)(my_game_obj* self, float delta);
-    void (*render)(my_game_obj* self);
-    int  (*event)(my_game_obj* self, my_event* ev);
-} my_game_obj_ops;
+```cpp
+GameObject(std::string name, double width, double height);
 
-my_game_obj* my_game_obj_new(const char* name, double width, double height);
-int my_game_obj_init(my_game_obj* self, const my_game_obj_ops* ops,
-                     const char* name, double width, double height);
-my_world* my_world_new(const char* name);
+GameObject& addChild(std::unique_ptr<GameObject> child);
+std::unique_ptr<GameObject> detachChild(GameObject& child);
+
+template <typename T, typename... Args>
+T& emplace(Args&&... args);
+
+GameObject& setPosition(double x, double y);
+GameObject& setZ(double z);
+GameObject& setRotation(double degrees);
+GameObject& setScale(double sx, double sy);
+GameObject& setSize(double width, double height);
+GameObject& setAnchor(double ax, double ay);
+GameObject& setTexture(std::shared_ptr<Texture> texture);
+GameObject& setColor(double r, double g, double b, double a);
+GameObject& setAlpha(double alpha);
+GameObject& setVisible(bool visible);
+GameObject& setPickable(bool pickable);
+
+const Mat2x3& worldMatrix();
+double worldX(), worldY(), worldZ(), worldRotation();
+void worldScale(double* sx, double* sy);
+void worldToLocal(double wx, double wy, double* lx, double* ly);
+bool contains(double wx, double wy);
+
+virtual void onUpdate(float dt);
+virtual void onRender(Renderer& renderer);
 ```
 
-常用：
+`addChild`/`emplace` 成功即把子对象所有权交给父节点。外部保存的
+`GameObject*` 是观察指针。
 
-```c
-void my_game_obj_set_position(my_game_obj*, double x, double y);
-void my_game_obj_set_z(my_game_obj*, double z);
-void my_game_obj_set_rotation(my_game_obj*, double degrees);
-void my_game_obj_set_scale(my_game_obj*, double sx, double sy);
-void my_game_obj_set_size(my_game_obj*, double w, double h);
-void my_game_obj_set_anchor(my_game_obj*, double ax, double ay);
-void my_game_obj_set_texture(my_game_obj*, my_texture*);
-void my_game_obj_set_color(my_game_obj*, double r, double g, double b, double a);
-void my_game_obj_set_visible(my_game_obj*, int visible);
-void my_game_obj_set_pickable(my_game_obj*, int pickable);
-
-int my_game_obj_add_child(my_game_obj* parent, my_game_obj* child);
-my_game_obj* my_game_obj_parent(const my_game_obj*);
-int my_game_obj_contains(my_game_obj*, double wx, double wy);
-```
-
-`my_world` 是 0 尺寸世界根；不绘制自身，只绘制子节点。
+`World` 是 0 尺寸世界根：不绘制自身、不参与拾取。
 
 ---
 
-## 4. `my_ui_node`
+## 4. `my::UiNode`
 
-像素 UI 节点；绝对像素矩形，y 向下。
+像素 UI 节点；矩形相对父节点，布局后得到窗口绝对像素。
 
-```c
-typedef struct my_ui_node_ops {
-    const my_object_type* type;
-    int  (*init)(my_ui_node* self);
-    void (*layout)(my_ui_node* self);
-    int  (*event)(my_ui_node* self, my_event* ev);
-} my_ui_node_ops;
+```cpp
+UiNode(std::string name = "node");
 
-my_ui_node* my_ui_node_new(const my_ui_node_ops* ops, const char* name);
-int my_ui_node_init(my_ui_node* self, const my_ui_node_ops* ops,
-                    const char* name);
+UiNode& addChild(std::unique_ptr<UiNode> child);
+std::unique_ptr<UiNode> detachChild(UiNode& child);
+
+template <typename T, typename... Args>
+T& emplace(Args&&... args);
+
+UiNode& setRect(double x, double y, double w, double h);
+UiNode& setPosition(double x, double y);
+UiNode& setSize(double w, double h);
+UiNode& setAnchor(double ax, double ay);
+UiNode& setZ(double z);
+UiNode& setVisible(bool visible);
+UiNode& setPickable(bool pickable);
+UiNode& setTexture(std::shared_ptr<Texture> texture);
+UiNode& setColor(const Color& color);
+
+void layout();
+bool contains(double px, double py) const;
+double px(), py(), pw(), ph(), z(), worldZ() const;
+
+virtual void onLayout();
+virtual bool onEvent(Event& ev);
 ```
 
-常用：
+`Ui::emplace<T>()` 会把 `Ui&` 作为构造首参注入，用于创建控件：
 
-```c
-void my_ui_node_set_rect(my_ui_node*, double x, double y, double w, double h);
-void my_ui_node_set_anchor(my_ui_node*, double ax, double ay);
-void my_ui_node_set_z(my_ui_node*, double z);
-void my_ui_node_set_texture(my_ui_node*, my_texture*);
-void my_ui_node_set_color(my_ui_node*, double r, double g, double b, double a);
-void my_ui_node_set_visible(my_ui_node*, int visible);
-void my_ui_node_set_pickable(my_ui_node*, int pickable);
-void my_ui_node_layout(my_ui_node*);
-int  my_ui_node_contains(const my_ui_node*, double px, double py);
+```cpp
+UiButton& button = ui.emplace<UiButton>(
+    0.0, 40.0, 220.0, 44.0, font, "Start", 0.24, 0.56, 0.82);
 ```
-
-UI 树节点不能挂 `my_game_obj`，世界树节点不能挂 `my_ui_node`。
 
 ---
 
-## 5. `my_window`
+## 5. `my::Window`
 
-```c
-my_window* my_window_new(const char* title, int pixel_width, int pixel_height);
-void my_window_destroy(my_window* self);
-int my_window_pump(my_window* self);
+```cpp
+static std::unique_ptr<Window> create(const std::string& title,
+                                      int pixelWidth, int pixelHeight);
+~Window();
 
-my_ui_dispatcher* my_window_ui_dispatcher(my_window*);
-my_ui* my_window_ui_root(my_window*);
+int pump();
+bool shouldClose() const;
+void requestClose();
+bool makeCurrent();
+void present();
+bool setFullscreen(bool on);
+bool setTextInputEnabled(bool enabled);
+bool textInputEnabled() const;
+
+int pixelWidth(), pixelHeight() const;
+double viewWidth(), viewHeight() const;
+void setViewWidth(double metres);
+double ppm() const;
+void pixelToWorld(int px, int py, double* wx, double* wy) const;
+void worldToPixel(double wx, double wy, int* px, int* py) const;
+
+Ui& uiRoot() const;
+UiDispatcher& uiDispatcher() const;
 ```
 
-- 继承 `my_object`，不继承 `my_game_obj`；
-- 私有 `ui_root` 不是 window 的 `my_object` 子节点；
-- 输入泵把 SDL 事件推到 UI 派发器；
-- 窗口监听器（ESC/关闭）由 UI 派发器在根派发后调用。
+窗口私有持有 `Ui` 根；场景 UI 层在 `Scene::enter()` 时 attach，在
+`leave()` 时 detach。窗口不拥有世界或场景。
+
+窗口默认关闭 SDL 文本输入，避免中文输入法截获 WASD 等游戏按键；
+需要输入文字的控件显式调用 `setTextInputEnabled(true)`，失去焦点时关闭。
 
 ---
 
-## 6. `my_scene`
+## 6. `my::Scene` / `my::Stage`
 
-```c
-my_scene* my_scene_new(my_window* window, const char* name);
-my_scene* my_scene_new_ui(my_window* window, const char* name);
-void my_scene_destroy(my_scene* self);
+```cpp
+enum class SceneMode { Normal, Additive, Modal };
 
-my_world* my_scene_world(my_scene*);
-my_ui* my_scene_ui(my_scene*);
-my_camera* my_scene_camera(my_scene*);
-my_camera_view* my_scene_view(my_scene*);
-my_dispatcher* my_scene_dispatcher(my_scene*);
+Scene(Window& window, std::string name, bool uiOnly = false);
+
+World* world() const;        // uiOnly 时为 nullptr
+Ui* ui() const;
+Camera* camera() const;      // 默认相机；uiOnly 时为 nullptr
+CameraView* view() const;    // 默认显示区域；uiOnly 时为 nullptr
+const std::vector<CameraView*>& views() const;
+Dispatcher& dispatcher();
+
+Camera* createCamera(const std::string& name = "camera");
+CameraView& createView(Camera& camera, double x, double y, double w,
+                       double h);
+CameraView& createView(Camera& camera);
+void updateCameras(double dt);
+
+void update(double dt);
+
+virtual void onEnter();
+virtual void onLeave();
+virtual void onPause();
+virtual void onResume();
+virtual void onUpdate(double dt);
 ```
 
-生命周期：
+`Scene` 拥有 world 与场景 UI；`Camera` 是 world 的子节点，`CameraView`
+由场景 UI 拥有；`Stage` 以 `unique_ptr<Scene>` 拥有场景。
 
-```c
-typedef struct my_scene_ops {
-    void (*enter)(my_scene*);
-    void (*leave)(my_scene*);
-    void (*pause)(my_scene*);
-    void (*resume)(my_scene*);
-    void (*update)(my_scene*, double dt);
-} my_scene_ops;
+```cpp
+Stage(Window& window);
 
-void my_scene_set_ops(my_scene*, const my_scene_ops*, void* userdata);
-void my_scene_enter(my_scene*);
-void my_scene_leave(my_scene*);
-void my_scene_pause(my_scene*);
-void my_scene_resume(my_scene*);
-void my_scene_update(my_scene*, double dt);
+bool push(std::unique_ptr<Scene> scene, SceneMode mode);
+bool pop();
+bool replace(std::unique_ptr<Scene> scene);
+void apply();
+
+int count() const;
+Scene* at(int index);
+Scene* top();
+Scene* bottom();
 ```
 
-- `my_scene_new` 创建 world + ui + camera + fullscreen view；
-- `my_scene_new_ui` 只创建 UI 层，适合 modal；
-- enter/leave attach/detach UI 层；
-- world/ui/camera 不是 scene 的 `my_object` 子节点。
+- `push` 只接受 `Additive` / `Modal`；成功接管所有权，失败销毁传入场景；
+- `replace` 接管新根场景；
+- 根场景不能 `pop`；
+- 所有切换在 `apply()` 生效；
+- `apply()` 由应用在帧末调用。
 
 ---
 
-## 7. `my_stage`
+## 7. `my::Camera` / `my::CameraView`
 
-```c
-my_stage* my_stage_new(my_window*);
-void my_stage_free(my_stage*);
+```cpp
+Camera(std::string name = "camera");
 
-int my_stage_push(my_stage*, my_scene*, my_scene_mode mode);
-int my_stage_pop(my_stage*);
-int my_stage_replace(my_stage*, my_scene*);
-int my_stage_apply(my_stage*);
+Camera& setPosition(double x, double y);
+Camera& setRotation(double degrees);
+Camera& setViewHeight(double metres);
+double viewHeight() const;
+void zoomBy(double factor);
+Camera& setClearColor(double r, double g, double b, double a);
 
-int my_stage_scene_count(const my_stage*);
-my_scene* my_stage_scene_at(const my_stage*, int index);
-my_scene* my_stage_top(const my_stage*);
-my_scene* my_stage_bottom(const my_stage*);
+void follow(GameObject* target, double speed);
+void clearFollow();
+void setDeadzone(double width, double height);
+void setBounds(double x0, double y0, double x1, double y1);
+void update(double dt);
+
+void viewMatrix(Mat2x3* out);
+void worldToView(double wx, double wy, double* vx, double* vy);
+void viewToWorld(double vx, double vy, double* wx, double* wy);
 ```
 
-模式：
+`Camera` 是 `GameObject`，位置为可见区域中心；`target` 是观察指针。
 
-```c
-MY_SCENE_MODE_NORMAL
-MY_SCENE_MODE_ADDITIVE
-MY_SCENE_MODE_MODAL
+```cpp
+CameraView(Ui& ui, Camera& camera, World* world,
+           double x, double y, double w, double h);
+CameraView(Ui& ui, Camera& camera, World* world, bool fullscreen);
+
+void setCamera(Camera& camera);
+void setWorld(World* world);
+void setWorldInput(Dispatcher* dispatcher);
+void setEventFn(CameraViewEventFn fn);   // bool(CameraView&, Event&)
+
+void pixelToWorld(double px, double py, double* wx, double* wy);
+void worldToPixel(double wx, double wy, double* px, double* py);
+
+bool beginRender(Renderer& renderer, bool clear);
+int drawWorld(Renderer& renderer);
+void endRender(Renderer& renderer);
 ```
 
-- push 只接受 ADDITIVE / MODAL；
-- replace 接管新根场景；
-- 根场景不能 pop；
-- push/replace 成功即接管 scene 引用；
-- 切换在 `my_stage_apply()` 生效；
-- stage 不做 update/draw/input；这些由应用遍历 stage 完成。
+`CameraView` 是 `UiWidget`，默认 z = -1000；指针事件在这里换算成世界坐标。
 
 ---
 
-## 8. `my_camera` / `my_camera_view`
+## 8. `my::Renderer`
 
-```c
-my_camera* my_camera_new(const char* name);
-void my_camera_set_position(my_camera*, double x, double y);
-void my_camera_set_rotation(my_camera*, double degrees);
-void my_camera_set_view_height(my_camera*, double metres);
-void my_camera_follow(my_camera*, my_game_obj* target, double speed);
-void my_camera_update(my_camera*, double dt);
+```cpp
+static std::unique_ptr<Renderer> create(Window& window);
 
-void my_camera_view_pixel_to_world(my_camera_view*, double px, double py,
-                                   double* wx, double* wy);
-void my_camera_view_world_to_pixel(my_camera_view*, double wx, double wy,
-                                   double* px, double* py);
-int  my_camera_view_begin_render(my_camera_view*, my_renderer*, int clear);
-int  my_camera_view_draw_world(my_camera_view*, my_renderer*);
-void my_camera_view_end_render(my_camera_view*, my_renderer*);
-```
+bool begin(bool clear);
+void end();
 
-`my_camera_view`：
+bool beginCamera(Camera& camera, double px, double py, double pw, double ph,
+                 bool clear);
+void endCamera();
 
-- 是 `my_ui_widget`；
-- 强引用 camera / world；
-- 默认 z=-1000；
-- 不自己绘制世界，渲染循环显式调用 `draw_world`；
-- 指针事件在这里从像素换算成世界坐标。
+int drawWorld(GameObject& world);
+int drawTree(GameObject& root);
+int drawChildren(GameObject& root);
+int drawCamera(Camera& camera, GameObject& world,
+               double px, double py, double pw, double ph);
+int drawUi(UiNode& root);
 
----
+void drawObject(GameObject& object);
+void drawLines(const double* points, int count, const Color& color);
 
-## 9. `my_renderer`
-
-```c
-int my_renderer_begin(my_renderer*, int clear);
-void my_renderer_end(my_renderer*);
-
-int my_renderer_begin_camera(my_renderer*, my_camera*,
-                             double px, double py, double pw, double ph,
-                             int clear);
-void my_renderer_end_camera(my_renderer*);
-int my_renderer_draw_world(my_renderer*, my_game_obj* world);
-int my_renderer_draw_ui(my_renderer*, my_ui_node* root);
-
-void my_renderer_draw_lines(my_renderer*, const double* points, int count,
-                            double r, double g, double b, double a);
-int my_renderer_screenshot(my_renderer*, const char* path);
+bool screenshot(const std::string& path);
+int objectCount() const;
+int drawCalls() const;
+const char* glVersion() const;
+const char* glRenderer() const;
 ```
 
 - world pass 使用米制投影；
 - UI pass 使用像素投影，y 向下；
-- 两者都按 `world_z` 稳定排序；
+- 两者都按 `worldZ` 稳定排序；
 - UI pass 必须在所有 world pass 之后。
 
 ---
 
-## 10. 事件
+## 9. 事件
 
-```c
-typedef struct my_event {
-    int type;
-    unsigned int flags;
-    int phase;
-    double px, py;      /* UI 像素 */
-    double wx, wy;      /* 世界米 */
-    my_object* target;
-    /* ... key/button/gamepad/text ... */
-} my_event;
+```cpp
+enum class EventType { None, Quit, Resize, FocusIn, FocusOut, KeyDown,
+                       KeyUp, Text, MouseMove, MouseDown, MouseUp,
+                       MouseEnter, MouseLeave, Wheel, WindowEnter,
+                       WindowLeave, GamepadAdded, GamepadRemoved,
+                       GamepadButtonDown, GamepadButtonUp, GamepadAxis,
+                       Count };
+
+struct Event {
+    EventType type;
+    unsigned int flags;       // EventHandled / EventClicked / EventHasPixel
+    int phase;                // PhaseCapture / PhaseTarget / PhaseBubble
+    double timeMs;
+    Window* window;
+    double px, py;            // 窗口像素
+    double wx, wy;            // 世界米
+    int button, pressed, key, scancode, repeat, mods;
+    double wheelX, wheelY;
+    int gamepad, gamepadButton, gamepadAxis;
+    double gamepadValue;
+    char text[64];
+    EventTarget* target;
+};
 ```
 
 派发器：
 
-```c
-void my_dispatcher_init(my_dispatcher*, my_window*);
-void my_dispatcher_set_root(my_dispatcher*, my_game_obj*);
-int  my_dispatcher_dispatch_now(my_dispatcher*, my_event*);
+```cpp
+Dispatcher(Window& window);
+void setRoot(World* root);
+void push(const Event& ev);
+int flush();
+bool dispatchNow(Event& ev);
+Connection addNotifier(int priority, std::function<bool(Event&)> handler);
+GameObject* pick(double wx, double wy);
+GameObject* focus() / hover() / pressed();
+void setFocus(GameObject*);
+void clearHover() / clearPointer();
 
-void my_ui_dispatcher_init(my_ui_dispatcher*, my_window*);
-void my_ui_dispatcher_set_root(my_ui_dispatcher*, my_ui_node*);
-int  my_ui_dispatcher_dispatch_now(my_ui_dispatcher*, my_event*);
-```
-
-监听器：
-
-```c
-my_listener* my_object_listen(my_object*, unsigned int mask, int priority,
-                              int (*call)(my_object*, my_event*, void*),
-                              void* userdata);
-void my_object_unlisten(my_listener*);
+UiDispatcher(Window& window);
+void setRoot(UiNode* root);
+// 其余接口与 Dispatcher 对称，坐标使用 px/py
 ```
 
 规则：
 
-- UI 派发器用 `px/py` 和 `my_ui_node`；
-- 世界派发器用 `wx/wy` 和 `my_game_obj`；
-- `my_camera_view` 是两者之间的桥；
-- modal 输入屏障由应用层事件路由实现（遍历 stage，遇到 modal 停止）。
+- UI 派发器先于世界派发器处理原始输入；
+- `CameraView` 把像素事件换算成世界事件并交给 `Scene::dispatch()`；
+- modal 输入屏障由应用层事件路由实现：从栈顶向下，遇到 modal 停止；
+- additive 允许下层继续接收未被消费的事件。
 
 ---
 
-## 11. 输入 / 音频 / 文字
+## 10. 输入 / 音频 / 资源 / 文本
 
-```c
-my_input* my_input_new(void);
-my_notifier* my_input_attach(my_input*, my_ui_dispatcher*);
-void my_input_begin_frame(my_input*);
-void my_input_bind_key_pair(my_input*, const char* action, int neg, int pos);
-double my_input_axis(const my_input*, const char* action);
+```cpp
+Input input;
+input.bindKeyPair("move_x", SDLK_a, SDLK_d);
+input.bindKey("jump", SDLK_SPACE);
+input.bindGamepadAxis("move_x", SDL_CONTROLLER_AXIS_LEFTX, false);
+Connection node = input.attach(window.uiDispatcher());
 
-my_audio* my_audio_new(const my_audio_config*);
-void my_audio_update(my_audio*);
-void my_audio_free(my_audio*);
+input.beginFrame();
+double axis = input.axis("move_x");
 
-my_text* my_text_new(my_font*, const char*);
-int my_text_set_text(my_text*, const char*);
+auto audio = Audio::create();
+auto click = audio->loadSound("click.wav");
+int channel = audio->play(click, 0, 0.35f);
+audio->update();
 ```
 
-`my_text` 是 `my_ui_node` 派生；尺寸是 TTF 像素尺寸。
+- `Sound` / `Music` 是 `shared_ptr`；播放期间 `Audio` 额外持有引用；
+- 设备不可用时 `Audio::create()` 仍返回对象，`available() == false`；
+- `Texture::load()` / `Texture::fromSurface()` 返回 `shared_ptr<Texture>`；
+- `Font::load(path, pointSize)` 返回 `shared_ptr<Font>`；
+- `Text` 是 `UiNode`，尺寸直接使用 TTF 像素尺寸。
 
 ---
 
-## 12. 错误码
+## 11. 所有权速查
 
-```c
-MY_OK       0
-MY_ENOENT  -2
-MY_EIO     -5
-MY_ENOMEM  -12
-MY_EBUSY   -16
-MY_ENODEV  -19
-MY_EINVAL  -22
-```
+| 对象 | 拥有者 | 外部指针 |
+|---|---|---|
+| `GameObject` 子节点 | 父 `GameObject`（`unique_ptr`） | 观察 |
+| `UiNode` 子节点 | 父 `UiNode`（`unique_ptr`） | 观察 |
+| `World` / `Camera` / `Ui` | `Scene` | 观察 |
+| `Scene` | `Stage`（`unique_ptr`） | 观察 |
+| `Ui` 场景层 | `Scene`（`shared_ptr`）；窗口根只观察 | 观察 |
+| `Texture` / `Font` / `Sound` / `Music` | `shared_ptr` | 共享 |
+| 监听器 / 通知链 | `Connection`（RAII 句柄） | — |
+| `Window` / `Renderer` / `Audio` | 应用（`unique_ptr`） | 引用/观察 |
 
-所有公共入口返回 `MY_OK` 或负 errno；构造失败返回 `NULL`，原因在
-`SDL_GetError()`。
+销毁顺序：`Stage` → `Renderer` → `Window`；音频资源应在 `Audio` 之前或之后
+按 `shared_ptr` 规则释放；纹理应在 `Window` 销毁前释放。

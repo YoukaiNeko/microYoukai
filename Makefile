@@ -24,11 +24,11 @@
 #   explicitly:  make PLATFORM=posix   /   make PLATFORM=windows
 #
 # Layout
-#   src/             C sources compiled into the library (no main)
+#   src/             C++ sources compiled into the library (no main)
 #   include/         public headers
 #   obj/<cfg>/       library object files
 #   lib/<cfg>/       libmicroYoukai.a
-#   test/demo/       demo subproject (own Makefile + main.c)
+#   test/demo/       demo subproject (own Makefile + main.cpp)
 #   test/demo/bin/   demo executable and runtime DLLs (per configuration)
 #
 # Run make from this directory: the layout below is relative to it.
@@ -68,7 +68,7 @@ LIBDIR := lib
 BINDIR := test/demo/bin
 
 # The demo's main() is not part of the engine archive.
-SRCS := $(filter-out $(SRCDIR)/main.c,$(wildcard $(SRCDIR)/*.c))
+SRCS := $(filter-out $(SRCDIR)/main.cpp,$(wildcard $(SRCDIR)/*.cpp))
 
 # -----------------------------------------------------------------------------
 # Toolchain defaults (the platform block below may override the whole line)
@@ -84,13 +84,13 @@ AR ?= ar
 # Common flags
 # -----------------------------------------------------------------------------
 CPPFLAGS += -I$(INCDIR) -MMD -MP
-CFLAGS   += -std=gnu11 -Wall -Wextra
+CXXFLAGS += -std=gnu++14 -Wall -Wextra -fno-exceptions -fno-rtti
 
 # Per-configuration flags; platform blocks below append to these. Deliberately
 # recursive (=, not :=) so flags added by the platform blocks - the XP defines
 # and anything configure() writes - are picked up when the rules run.
-CFLAGS_DEBUG    = $(CFLAGS) -O0 -g
-CFLAGS_RELEASE  = $(CFLAGS) -O2
+CXXFLAGS_DEBUG    = $(CXXFLAGS) -O0 -g
+CXXFLAGS_RELEASE  = $(CXXFLAGS) -O2
 
 # -----------------------------------------------------------------------------
 # Windows / MinGW
@@ -121,7 +121,7 @@ ifeq ($(PLATFORM),windows)
               -I$(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/include \
               -I$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/include
 
-  CFLAGS += -D_WIN32_WINNT=0x0501 -DWINVER=0x0501
+  CXXFLAGS += -D_WIN32_WINNT=0x0501 -DWINVER=0x0501
 
   # ---------------------------------------------------------------------------
   # Compiler temporaries
@@ -179,8 +179,8 @@ RELEASE_OBJDIR := $(OBJDIR)/Release
 DEBUG_LIBDIR   := $(LIBDIR)/Debug
 RELEASE_LIBDIR := $(LIBDIR)/Release
 
-OBJS_DEBUG   := $(patsubst $(SRCDIR)/%.c,$(DEBUG_OBJDIR)/%.o,$(SRCS))
-OBJS_RELEASE := $(patsubst $(SRCDIR)/%.c,$(RELEASE_OBJDIR)/%.o,$(SRCS))
+OBJS_DEBUG   := $(patsubst $(SRCDIR)/%.cpp,$(DEBUG_OBJDIR)/%.o,$(SRCS))
+OBJS_RELEASE := $(patsubst $(SRCDIR)/%.cpp,$(RELEASE_OBJDIR)/%.o,$(SRCS))
 
 LIB_DEBUG   := $(DEBUG_LIBDIR)/lib$(APP).a
 LIB_RELEASE := $(RELEASE_LIBDIR)/lib$(APP).a
@@ -207,13 +207,13 @@ $(LIB_RELEASE): $(OBJS_RELEASE) | $(RELEASE_LIBDIR)
 	@$(call RM_FILE,$@)
 	@$(AR) rcs $@ $^
 
-$(DEBUG_OBJDIR)/%.o: $(SRCDIR)/%.c | $(DEBUG_OBJDIR) $(BUILDTMP)
+$(DEBUG_OBJDIR)/%.o: $(SRCDIR)/%.cpp | $(DEBUG_OBJDIR) $(BUILDTMP)
 	$(info Compiling (DEBUG) $< -> $@)
-	@$(CC) $(CPPFLAGS) $(CFLAGS_DEBUG) -c $< -o $@
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS_DEBUG) -c $< -o $@
 
-$(RELEASE_OBJDIR)/%.o: $(SRCDIR)/%.c | $(RELEASE_OBJDIR) $(BUILDTMP)
+$(RELEASE_OBJDIR)/%.o: $(SRCDIR)/%.cpp | $(RELEASE_OBJDIR) $(BUILDTMP)
 	$(info Compiling (RELEASE) $< -> $@)
-	@$(CC) $(CPPFLAGS) $(CFLAGS_RELEASE) -c $< -o $@
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS_RELEASE) -c $< -o $@
 
 $(DEBUG_OBJDIR) $(RELEASE_OBJDIR) $(DEBUG_LIBDIR) $(RELEASE_LIBDIR) $(BUILDTMP):
 	@$(call MKDIRP,$@)

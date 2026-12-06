@@ -1,88 +1,103 @@
-# my_audio：音频子系统
+# 音频子系统
 
-> Version: alpha5.0
-> Status: alpha
+> Version: alpha6.0
 > Backend: SDL2_mixer 2.0.4
 
-`my_audio` 负责设备、解码器、音效播放、音乐流和音量总线。音频是可选能力：
+`my::Audio` 负责设备、解码器、音效播放、音乐流和音量总线。音频是可选能力：
 设备不可用时进入静音降级，应用仍可继续运行。
 
-对应头文件：
+相关头文件：
 
-- [`include/core/my_audio.h`](../include/core/my_audio.h)
-- [`include/core/my_sound.h`](../include/core/my_sound.h)
-- [`include/core/my_music.h`](../include/core/my_music.h)
-
----
+- [`include/my/audio.hpp`](../include/my/audio.hpp)
+- [`include/my/sound.hpp`](../include/my/sound.hpp)
+- [`include/my/music.hpp`](../include/my/music.hpp)
 
 ## 1. 创建与释放
 
-```c
-my_audio* audio = my_audio_new(NULL);
-if (audio == NULL) {
-    /* 内存不足/参数错误/已有另一个 my_audio */
+```cpp
+auto audio = my::Audio::create();
+if (!audio->available()) {
+    std::printf("silent: %s\n", audio->error().c_str());
 }
-if (!my_audio_available(audio)) {
-    printf("silent: %s\n", my_audio_error(audio));
-}
-
-/* 每帧推进播放期引用和淡入淡出 */
-my_audio_update(audio);
-
-my_audio_free(audio);
 ```
 
-alpha5.0 不再由 `my_game` 自动创建音频；应用显式创建、更新、释放。
+`Audio::create()` 在以下情况返回空指针：
 
-## 2. 加载
+- 已经存在另一个 `Audio`（单例约束）；
+- 内存不足等不可恢复错误。
 
-```c
-my_sound* click = my_audio_load_sound(audio, "click.wav");
-my_music* bgm = my_audio_load_music(audio, "bgm.ogg");
+设备打开失败不属于失败：对象仍然有效，`available() == false`，播放接口返回
+`-1`，错误文本在 `error()`。
 
-/* 从内存 */
-SDL_RWops* rw = SDL_RWFromConstMem(data, size);
-my_sound* sound = my_audio_load_sound_rw(audio, rw, 1);
+`Audio` 由应用以 `std::unique_ptr` 持有，析构时停止通道、释放当前音乐并关闭
+设备。
+
+## 2. 资源
+
+```cpp
+std::shared_ptr<my::Sound> click = audio->loadSound("click.wav");
+std::shared_ptr<my::Music> bgm = audio->loadMusic("bgm.ogg");
 ```
 
-- `freesrc != 0` 时 SDL_mixer 接管 `SDL_RWops`；
-- 加载失败返回 `NULL`，原因在 `my_audio_error()`。
+- 资源使用 `std::shared_ptr`；`Audio` 在播放期间额外持有引用；
+- 加载失败返回空指针，原因在 `audio->error()`；
+- `Sound` 可以在 `Audio` 之后释放（只释放 PCM 缓冲）；
+- `Music` 必须在 `Audio` 之前释放，否则析构会跳过 `Mix_FreeMusic()`。
 
-## 3. 播放
+`loadSound(SDL_RWops*, bool freesrc)` / `loadMusic(SDL_RWops*, bool freesrc)`
+遵循 SDL_RWops 所有权：`freesrc == true` 时由 SDL_mixer 关闭。
 
-```c
-my_audio_play(audio, click, 0, 0.35f);
-my_audio_play_music(audio, bgm, 1, 0.8f);
-my_audio_stop(audio, channel, 0);
-my_audio_pause(audio, channel);
-my_audio_resume(audio, channel);
+## 3. 音量总线
+
+```cpp
+enum class AudioBus { Master, Music, Sfx, Ui, Count };
+
+audio->setMasterVolume(1.0f);
+audio->setBusVolume(my::AudioBus::Sfx, 0.8f);
+audio->setMusicVolume(0.6f);
 ```
 
-- 音效通道 0..N-1；`-1` 表示自动分配；
-- 播放时音频子系统临时增加资源引用；
-- `my_audio_update()` 回收已结束播放的临时引用。
+最终音量 = 资源/通道音量 × 所属总线音量 × Master。
 
-## 4. 音量
+## 4. 音效通道
 
-```c
-my_audio_set_master_volume(audio, 0.9f);
-my_audio_set_bus_volume(audio, MY_AUDIO_BUS_SFX, 0.8f);
-my_audio_set_bus_volume(audio, MY_AUDIO_BUS_MUSIC, 0.6f);
-my_audio_set_bus_volume(audio, MY_AUDIO_BUS_UI, 0.7f);
+```cpp
+int channel = audio->play(click, 0, 0.35f);
+audio->stop(channel);
+audio->pause(channel);
+audio->resume(channel);
+
+bool playing = audio->channelPlaying(channel);
+audio->stopAll();
+audio->pauseAll();
 ```
 
-最终音量 = 资源/通道音量 × 总线音量 × MASTER。
+- `play()` 返回通道下标（>= 0）；失败返回 `-1`；
+- `loops` 与 SDL_mixer 一致：0 播放一次，-1 无限循环；
+- 播放期间 `Audio` 持有 `shared_ptr<Sound>`，调用者可以立即释放自己的引用；
+- 每帧调用 `audio->update()` 回收已结束的通道。
 
-## 5. 资源所有权
+## 5. 音乐
 
-- `my_audio` 拥有设备和当前音乐的一次强引用；
-- `my_sound` 可在 `my_audio_free` 后回收；
-- `my_music` 必须在 `my_audio_free` 前释放；
-- 播放期引用由 `my_audio_update` 回收。
+```cpp
+audio->playMusic(bgm, -1, 200);
+audio->pauseMusic();
+audio->resumeMusic();
+audio->stopMusic(200);
+```
 
-## 6. 与场景/UI 的关系
+同一时间只有一条音乐流；开始新音乐时旧音乐立即停止并释放引用。
 
-- 音频不属于 scene，也不属于 window；
-- 场景 `enter/leave` 可以播放/停止音乐，但必须保证 `my_audio` 在场景销毁时
-  仍有效；
-- demo 在 `demo_create` 创建音频，在 `demo_free` 中先释放音效，再释放音频。
+## 6. 每帧维护
+
+```cpp
+audio->update();
+```
+
+`update()` 负责：
+
+- 回收已经停止的音效通道；
+- 推进淡入音量；
+- 回收已经结束的音乐引用。
+
+应用必须在主循环每帧调用一次。

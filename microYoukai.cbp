@@ -31,7 +31,9 @@
 			</Target>
 		</Build>
 		<Compiler>
-			<Add option="-std=gnu11" />
+			<Add option="-std=gnu++14" />
+			<Add option="-fno-exceptions" />
+			<Add option="-fno-rtti" />
 			<Add option="-Wall" />
 			<Add option="-Wextra" />
 			<Add directory="include" />
@@ -43,6 +45,10 @@
 			<Add directory="win32sdk/gettext1.0-iconv1.19-shared-32-dev-gcc/include" />
 		</Compiler>
 		<Linker>
+			<Add option="-Wl,--major-subsystem-version,5" />
+			<Add option="-Wl,--minor-subsystem-version,1" />
+			<Add option="-static-libgcc" />
+			<Add option="-static-libstdc++" />
 			<Add library="mingw32" />
 			<Add library="SDL2main" />
 			<Add library="SDL2" />
@@ -66,117 +72,98 @@
 		<Unit filename="Makefile" />
 		<Unit filename="configure" />
 		<Unit filename="include/microYoukai.h" />
-		<Unit filename="include/core.h" />
-		<Unit filename="include/game.h" />
-		<Unit filename="include/core/my_version.h" />
-		<Unit filename="include/core/my_object.h" />
-		<Unit filename="include/core/my_render_types.h" />
-		<Unit filename="include/core/my_game_obj.h" />
-		<Unit filename="include/core/my_ui_node.h" />
-		<Unit filename="include/core/my_texture.h" />
-		<Unit filename="include/core/my_sound.h" />
-		<Unit filename="include/core/my_music.h" />
-		<Unit filename="include/core/my_audio.h" />
-		<Unit filename="include/core/my_font.h" />
-		<Unit filename="include/core/my_text.h" />
-		<Unit filename="include/core/my_event.h" />
-		<Unit filename="include/core/my_input.h" />
-		<Unit filename="include/core/my_window.h" />
-		<Unit filename="include/core/my_scene.h" />
-		<Unit filename="include/core/my_stage.h" />
-		<Unit filename="include/core/my_camera.h" />
-		<Unit filename="include/core/my_renderer.h" />
-		<Unit filename="include/game/my_ui.h" />
-		<Unit filename="include/game/my_ui_label.h" />
-		<Unit filename="include/game/my_ui_button.h" />
-		<Unit filename="include/game/my_ui_slider.h" />
-		<Unit filename="include/game/my_camera_view.h" />
-		<Unit filename="test/demo/main.c">
-			<Option compilerVar="CC" />
+		<Unit filename="include/my/version.hpp" />
+		<Unit filename="include/my/types.hpp" />
+		<Unit filename="include/my/event.hpp" />
+		<Unit filename="include/my/event_target.hpp" />
+		<Unit filename="include/my/game_object.hpp" />
+		<Unit filename="include/my/ui_node.hpp" />
+		<Unit filename="include/my/texture.hpp" />
+		<Unit filename="include/my/font.hpp" />
+		<Unit filename="include/my/text.hpp" />
+		<Unit filename="include/my/ui.hpp" />
+		<Unit filename="include/my/ui_widgets.hpp" />
+		<Unit filename="include/my/camera.hpp" />
+		<Unit filename="include/my/camera_view.hpp" />
+		<Unit filename="include/my/dispatcher.hpp" />
+		<Unit filename="include/my/window.hpp" />
+		<Unit filename="include/my/renderer.hpp" />
+		<Unit filename="include/my/scene.hpp" />
+		<Unit filename="include/my/stage.hpp" />
+		<Unit filename="include/my/input.hpp" />
+		<Unit filename="include/my/sound.hpp" />
+		<Unit filename="include/my/music.hpp" />
+		<Unit filename="include/my/audio.hpp" />
+		<Unit filename="test/demo/main.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
 		<Unit filename="test/demo/demo.h" />
-		<Unit filename="test/demo/demo_internal.h" />
-		<Unit filename="test/demo/demo_app.c">
-			<Option compilerVar="CC" />
+		<Unit filename="test/demo/demo_internal.hpp" />
+		<Unit filename="test/demo/demo_app.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="test/demo/demo_autotest.c">
-			<Option compilerVar="CC" />
+		<Unit filename="test/demo/demo_autotest.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="test/demo/demo_selftest.c">
-			<Option compilerVar="CC" />
+		<Unit filename="test/demo/demo_selftest.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="test/demo/demo_util.c">
-			<Option compilerVar="CC" />
+		<Unit filename="test/demo/demo_util.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_version.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/version.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_object.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/event_target.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_ui_node.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/game_object.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_ui_event.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/ui_node.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_game_obj.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/texture.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_texture.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/font.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_sound.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/text.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_music.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/ui.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_audio.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/ui_widgets.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_audio_internal.h" />
-		<Unit filename="src/my_font.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/camera.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_text.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/camera_view.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_event.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/dispatcher.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_input.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/window.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_window.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/renderer.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_scene.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/scene.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_stage.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/stage.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_camera.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/input.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
-		<Unit filename="src/my_renderer.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_ui.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_ui_label.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_ui_button.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_ui_slider.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="src/my_camera_view.c">
-			<Option compilerVar="CC" />
+		<Unit filename="src/audio.cpp">
+			<Option compilerVar="CPP" />
 		</Unit>
 		<Extensions>
 			<code_completion>

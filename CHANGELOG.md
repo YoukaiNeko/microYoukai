@@ -3,6 +3,58 @@
 本文件记录面向用户的版本变更。格式参考 Keep a Changelog，版本号遵循
 [docs/versioning.md](docs/versioning.md)。
 
+## [alpha6.0] - 2026-12-05
+
+### Changed
+
+- 公共 API 全面迁移到 C++14，统一 `namespace my`；删除 `my_*` C 函数与
+  公共结构体布局。
+- 对象模型改为 C++ 继承 + 虚函数：`EventTarget` → `GameObject` / `UiNode`；
+  删除 `typeName()`、`magic`、首成员继承、`MY_CONTAINER_OF` 与 `ops` 行为表。
+- 生命周期改为 RAII：树节点 `unique_ptr`、纹理/字体/音效/音乐
+  `shared_ptr`、监听器/通知链 `Connection`。
+- 构造改用 `Window::create` / `Renderer::create` / `Audio::create`；
+  失败返回空指针，原因在 `SDL_GetError()` / `Audio::error()`。
+- 场景改为继承 `Scene` 并覆写 `onEnter/onLeave/onPause/onResume/onUpdate`；
+  `Stage` 以 `unique_ptr<Scene>` 独占并延迟 `apply()`。
+- 默认相机改为 world 下的普通 `GameObject`；一个场景可以创建多个
+  `Camera` 与 `CameraView`，渲染循环遍历 `scene.views()`。
+- UI 创建改由 `Ui::emplace<T>()` 注入 `Ui&`；世界对象使用
+  `GameObject::emplace<T>()`。
+- 音频资源改为共享所有权；`Sound`/`Music` 不再有 `get/put`。
+- 构建改用 `g++ -std=gnu++14 -fno-exceptions -fno-rtti`，保留 Windows XP
+  静态运行时与 PE 子系统 5.1。
+- demo、autotest、selftest 全部重写为 C++；公共头文件拆分为
+  `include/my/*.hpp`，统一入口仍为 `include/microYoukai.h`。
+- 版本号更新为 `alpha6.0`（`0x00060000`）。
+
+### Removed
+
+- 全部旧 C API：`my_object_*`、`my_game_obj_*`、`my_ui_*`、`my_scene_*`、
+  `my_stage_*`、`my_window_*`、`my_renderer_*`、`my_audio_*` 等。
+- 引用计数 `get/put`、`destroy/free`、`my_object_type::release`。
+- `my_list_head`、`my_listener`、`my_notifier` 公共结构体。
+- `include/core/`、`include/game/`、`src/*.c`、`test/demo/*.c`。
+
+### Added
+
+- `include/my/*.hpp` C++ 公共头文件（22 个，加 `microYoukai.h` 共 23 个）。
+- `docs/migration.md`：alpha5.0 → alpha6.0 迁移对照。
+- `Connection`：监听器与输入通知链的 RAII 句柄。
+- `UiDispatcher` / `Dispatcher` 的 C++ 队列、拾取缓存与对象失效清理。
+- 123 项 `--autotest` 检查；Debug/Release 均通过。
+- XP 二进制检查命令与 PE 5.1 验证。
+
+### Fixed
+
+- 修复中文输入法/文本输入默认开启时吞掉 WASD 键的问题：`Window` 默认
+  `SDL_StopTextInput()`，需要文字输入时调用 `setTextInputEnabled(true)`。
+- 键盘绑定同时匹配 keycode 与 scancode，输入法只给出 scancode 时仍可移动。
+- 修复 C 版本场景析构时派生 `leave` 钩子不执行导致的 UI 层残留；
+- 修复对象销毁后派发器 `focus/hover/pressed` 悬垂指针；
+- 修复窗口关闭时游戏手柄槽位泄漏；
+- 修复通知链比派发器活得久时的 detach 悬垂调用。
+
 ## [alpha5.0] - 2026-11-13
 
 ### Added

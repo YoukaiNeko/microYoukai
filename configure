@@ -43,7 +43,7 @@ LDFLAGS=$(pkg-config --libs $LIBS)
 # 生成 config.mk
 cat > config.mk <<EOF
 # 由 configure 自动生成，请勿手动编辑
-CFLAGS += $CFLAGS
+CPPFLAGS += $CFLAGS
 LDFLAGS += $LDFLAGS
 EOF
 

@@ -1,19 +1,8 @@
 # =============================================================================
-# microYoukai demo subproject
+# microYoukai demo subproject (C++)
 #
 # Links against the engine static library:
 #   ../../lib/<cfg>/libmicroYoukai.a
-#
-# Targets
-#   make             build Debug and Release demos
-#   make debug       build bin/Debug/microYoukai[.exe]
-#   make release     build bin/Release/microYoukai[.exe]
-#   make run         build and run the Debug demo
-#   make clean       remove this subproject's objects and demo binaries
-#
-# `debug` / `release` first rebuild the parent library (incrementally), then
-# compile and link the demo units. This keeps the subproject usable on its own:
-#   mingw32-make -C test/demo debug
 # =============================================================================
 
 .DEFAULT_GOAL := all
@@ -32,21 +21,25 @@ ifeq ($(filter $(PLATFORM),windows posix),)
   $(error unsupported PLATFORM '$(PLATFORM)': use PLATFORM=windows or PLATFORM=posix)
 endif
 
-SRC    := main.c demo_app.c demo_autotest.c demo_selftest.c demo_util.c
+SRC    := main.cpp demo_app.cpp demo_autotest.cpp demo_selftest.cpp demo_util.cpp
 OBJDIR := obj
 INCDIR := $(ROOT)/include
 LIBDIR := $(ROOT)/lib
 BINDIR := $(CURDIR)/bin
 
 CC ?= cc
-LD := $(CC)
+CXX ?= c++
+LD := $(CXX)
 
 CPPFLAGS += -I$(INCDIR) -MMD -MP
-CFLAGS   += -std=gnu11 -Wall -Wextra
+CXXFLAGS += -std=gnu++14 -Wall -Wextra -fno-exceptions -fno-rtti
+
+# Release demo is a GUI subsystem executable on Windows (no console window).
+GUI_LDFLAGS :=
 
 # Recursive, so the platform blocks below can append -D_WIN32_WINNT / -DWINVER.
-CFLAGS_DEBUG   = $(CFLAGS) -O0 -g
-CFLAGS_RELEASE = $(CFLAGS) -O2
+CXXFLAGS_DEBUG   = $(CXXFLAGS) -O0 -g
+CXXFLAGS_RELEASE = $(CXXFLAGS) -O2
 
 # -----------------------------------------------------------------------------
 # Windows / MinGW
@@ -69,7 +62,7 @@ ifeq ($(PLATFORM),windows)
               -I$(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/include \
               -I$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/include
 
-  CFLAGS += -D_WIN32_WINNT=0x0501 -DWINVER=0x0501
+  CXXFLAGS += -D_WIN32_WINNT=0x0501 -DWINVER=0x0501
 
   LDFLAGS += -Wl,--major-subsystem-version,5 -Wl,--minor-subsystem-version,1 \
              -static-libgcc -static-libstdc++ \
@@ -78,6 +71,8 @@ ifeq ($(PLATFORM),windows)
              -L$(SDKDIR)/SDL2_ttf-2.0.18/i686-w64-mingw32/lib \
              -L$(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/lib \
              -L$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/lib
+
+  GUI_LDFLAGS := -mwindows
 
   COMMON_LDLIBS := -lmingw32 -lSDL2main -lSDL2 -lSDL2_image -lSDL2_ttf \
                    -lSDL2_mixer -lintl -liconv -lopengl32 -luser32 -lgdi32 \
@@ -136,8 +131,8 @@ RELEASE_OBJDIR := $(OBJDIR)/Release
 DEBUG_BINDIR   := $(BINDIR)/Debug
 RELEASE_BINDIR := $(BINDIR)/Release
 
-DEBUG_OBJ := $(addprefix $(DEBUG_OBJDIR)/,$(SRC:.c=.o))
-RELEASE_OBJ := $(addprefix $(RELEASE_OBJDIR)/,$(SRC:.c=.o))
+DEBUG_OBJ := $(addprefix $(DEBUG_OBJDIR)/,$(SRC:.cpp=.o))
+RELEASE_OBJ := $(addprefix $(RELEASE_OBJDIR)/,$(SRC:.cpp=.o))
 DEBUG_TARGET := $(DEBUG_BINDIR)/$(APP)$(EXE)
 RELEASE_TARGET := $(RELEASE_BINDIR)/$(APP)$(EXE)
 
@@ -148,9 +143,7 @@ LDLIBS_DEBUG := -L$(LIBDIR)/Debug -lmicroYoukai $(COMMON_LDLIBS)
 LDLIBS_RELEASE := -L$(LIBDIR)/Release -lmicroYoukai $(COMMON_LDLIBS)
 
 # -----------------------------------------------------------------------------
-# Public targets: rebuild the parent library, then this demo.
-# The internal `_debug` / `_release` targets do the actual compile/link without
-# recursing back into the parent (which would be a cycle).
+# Public targets
 # -----------------------------------------------------------------------------
 all: debug release
 
@@ -176,16 +169,14 @@ $(DEBUG_TARGET): $(DEBUG_OBJ) $(DEBUG_LIB) | $(DEBUG_BINDIR)
 	$(LD) -o $@ $(DEBUG_OBJ) $(LDFLAGS) $(LDLIBS_DEBUG)
 
 $(RELEASE_TARGET): $(RELEASE_OBJ) $(RELEASE_LIB) | $(RELEASE_BINDIR)
-	$(LD) -o $@ $(RELEASE_OBJ) $(LDFLAGS) -s $(LDLIBS_RELEASE)
+	$(LD) -o $@ $(RELEASE_OBJ) $(LDFLAGS) $(GUI_LDFLAGS) -s $(LDLIBS_RELEASE)
 
-$(DEBUG_OBJDIR)/%.o: %.c | $(DEBUG_OBJDIR) $(BUILDTMP)
-	$(CC) $(CPPFLAGS) $(CFLAGS_DEBUG) -c $< -o $@
+$(DEBUG_OBJDIR)/%.o: %.cpp | $(DEBUG_OBJDIR) $(BUILDTMP)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS_DEBUG) -c $< -o $@
 
-$(RELEASE_OBJDIR)/%.o: %.c | $(RELEASE_OBJDIR) $(BUILDTMP)
-	$(CC) $(CPPFLAGS) $(CFLAGS_RELEASE) -c $< -o $@
+$(RELEASE_OBJDIR)/%.o: %.cpp | $(RELEASE_OBJDIR) $(BUILDTMP)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS_RELEASE) -c $< -o $@
 
-# If the library is missing, make it available before linking. The normal
-# top-level `make demo` already built it; this also supports direct invocation.
 $(DEBUG_LIB):
 	$(MAKE) -C $(ROOT) debug
 

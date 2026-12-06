@@ -1,109 +1,106 @@
 # 构建与测试规范
 
-本文定义 alpha5.0 的构建矩阵、测试分层与质量门禁。
+本文定义 alpha6.0 的构建矩阵、测试分层与质量门禁。
 
 ## 1. 构建矩阵
 
 | 配置 | 库 | Demo | 编译器设置 |
 |---|---|---|---|
 | Debug | `lib/Debug/libmicroYoukai.a` | `test/demo/bin/Debug/microYoukai.exe` | `-O0 -g` |
-| Release | `lib/Release/libmicroYoukai.a` | `test/demo/bin/Release/microYoukai.exe` | `-O2`，Windows 下 `-mwindows` |
+| Release | `lib/Release/libmicroYoukai.a` | `test/demo/bin/Release/microYoukai.exe` | `-O2` |
 | POSIX | `lib/<cfg>/libmicroYoukai.a` | `test/demo/bin/<cfg>/microYoukai` | 由 `configure` 生成 `config.mk` |
+
+Windows Release demo 使用 `-mwindows`，子系统为 Windows GUI，不创建控制台窗口。
+需要在终端查看 `--autotest` / `--selftest` 输出时，使用 Debug 版本。
 
 Windows 构建要求：
 
-- 使用仓库自带 MinGW；
+- 使用仓库自带 MinGW（TDM-GCC 5.1）；
+- `-std=gnu++14 -fno-exceptions -fno-rtti`；
+- `-D_WIN32_WINNT=0x0501 -DWINVER=0x0501`；
 - PE 子系统版本 5.01；
+- `-static-libgcc -static-libstdc++`；
 - 运行期 DLL 由 demo Makefile 复制；
-- SDL2、SDL2_image、SDL2_ttf、SDL2_mixer、OpenGL 1.4+（固定管线、POT 纹理）；
-- 引擎链接 `-lopengl32`；需要软件渲染时由测试者手动把 Mesa DLL 放到 exe 旁。
+- SDL2、SDL2_image、SDL2_ttf、SDL2_mixer、OpenGL 1.4+。
 
-## 2. 测试分层
+## 2. 公共头文件独立编译
 
-### 2.1 编译门禁
+每个公共头文件都应能单独编译：
 
-- 引擎 Debug/Release 无 warning；
-- demo Debug/Release 无 warning；
-- 26 个公共头文件逐个独立编译：
+```bat
+for %h in (include\my\*.hpp) do
+  win32sdk\MinGW\bin\g++.exe -std=gnu++14 -Iinclude -fsyntax-only %h
+win32sdk\MinGW\bin\g++.exe -std=gnu++14 -Iinclude -fsyntax-only include\microYoukai.h
+```
+
+公共头文件不依赖 SDL/OpenGL 头文件；`Window`、`Renderer` 使用 pimpl。
+
+## 3. 测试分层
+
+| 目标 | 内容 |
+|---|---|
+| `make autotest` | 对象树、UI 布局/拾取、场景栈、modal/additive、事件桥、渲染、输入（keycode + scancode + IME 默认关闭）、音频对象 |
+| `make selftest` | SDL/图像/字体/音频/OpenGL/gettext 加载 |
+| `make demo` | 菜单、世界 HUD、modal 暂停层、additive 调试层 |
+
+## 4. 验收门禁
+
+提交前至少确认：
+
+- Debug/Release 构建无 warning；
+- `--autotest`：123 checks，0 failures（两种配置）；
+- `--selftest`：PASS，0 fail / 0 warn；
+- 23 个公共头文件独立编译；
+- demo 菜单、世界、modal/additive 截图检查；
+- PE 子系统 5.1，且没有 libstdc++/libgcc DLL 导入；
+- `my::versionString()` / `my::versionNumber()` 与头文件一致。
+
+## 5. 命令
+
+```bat
+cd microYoukai
+build.bat clean
+build.bat all demo-all
+test\demo\bin\Debug\microYoukai.exe --autotest
+test\demo\bin\Release\microYoukai.exe --autotest
+test\demo\bin\Debug\microYoukai.exe --selftest
+test\demo\bin\Debug\microYoukai.exe --frames 120 --shot out.png
+test\demo\bin\Debug\microYoukai.exe --frames 4 --scene play --shot play.png
+test\demo\bin\Debug\microYoukai.exe --frames 4 --scene pause --shot pause.png
+test\demo\bin\Debug\microYoukai.exe --frames 4 --scene debug --shot debug.png
+```
+
+POSIX：
 
 ```sh
-for h in $(find include -name '*.h'); do
-  gcc -std=gnu11 -Wall -Wextra -Iinclude \
-      $(pkg-config --cflags sdl2 SDL2_image SDL2_ttf SDL2_mixer) \
-      -fsyntax-only -x c "$h" || exit 1
-done
+./configure
+make clean
+make all demo-all
+./test/demo/bin/Debug/microYoukai --autotest
 ```
 
-### 2.2 `--selftest`
+## 6. XP 二进制检查
 
-覆盖：
+```bat
+win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
+```
 
-- SDL video/audio 初始化；
-- SDL2_image BMP 往返；
-- SDL2_ttf 字体渲染；
-- SDL2_mixer 解码器与设备；
-- iconv/gettext；
-- OpenGL 上下文与版本；
-- 事件循环。
-
-### 2.3 `--autotest`
-
-`--autotest` 在创建运行时对象之前把 `SDL_AUDIODRIVER` 设为 `dummy`（若调用者
-尚未设置），避免真实声卡/驱动影响测试稳定性。
-
-alpha5.0 覆盖：
-
-- `my_object` 纯类型系统：类型名、对象图、add/del/destroy；
-- `my_window` 继承 `my_object`，私有 UI 根不在窗口子节点中；
-- 场景上下文：world/ui/camera/view 所有权；
-- 场景 UI 层 attach/detach；
-- stage 延迟 replace、push、pop；
-- modal：`world == NULL`、下层暂停但 entered、UI 层保持、输入屏障；
-- additive：下层继续 update/input/render、各自 camera/view；
-- 像素 UI 命中、按钮点击、`camera_view` 把 ESC 转发到 stage；
-- 绘制 world + UI；
-- 根场景不可 pop、NORMAL 不可 push；
-- 临时 UI 层 attach/detach 与销毁；
-- 帧循环与关闭。
-
-### 2.4 视觉检查
-
-demo 截图至少检查：
-
-- 菜单 UI 文本、按钮、背景；
-- 世界 HUD 与 Pause 按钮；
-- modal 暂停对话框在 HUD 之上、世界之下变暗；
-- additive 调试层不与下层错位。
-
-## 3. 质量门禁
-
-提交前：
-
-1. `make clean && make demo`：无 warning；
-2. `make demo-release`：无 warning；
-3. `--selftest`：0 fail / 0 warn；
-4. `--autotest`：0 failures；
-5. Release `--autotest`：0 failures；
-6. 26 个公共头文件独立编译；
-7. 文档版本与 `MY_VERSION_STRING` 一致。
-
-## 4. alpha5.0 当前结果
+检查：
 
 ```text
-Debug build           : clean, no warnings
-Release build         : clean, no warnings
---selftest            : PASS (0 fail, 0 warn)
---autotest (Debug)    : 95 checks, 0 failures
---autotest (Release)  : 95 checks, 0 failures
-public headers        : 26/26 compile independently
-screenshots           : menu / play HUD / modal pause checked
+MajorSubsystemVersion 5
+MinorSubsystemVersion 1
+DLL Name: KERNEL32.dll
+DLL Name: msvcrt.dll
+DLL Name: OPENGL32.DLL
+DLL Name: SDL2.dll
 ```
 
-## 5. 失败排查
+不应出现 `libstdc++-6.dll` 或 `libgcc_s_*.dll`。
 
-- `my_window_new` 失败：先看 `SDL_GetError()`；GL 版本必须 >= 1.4；
-- 场景切换后指针失效：`push/replace` 成功后场景归 stage 所有，应用只保留弱引用；
-- UI 点击无效：确认 `my_ui_update(window->ui_root)` 在事件泵之前/上一帧已执行；
-- modal 下层仍响应：确认应用层事件路由遍历 stage，并在 modal 层停止；
-  modal 场景处于栈顶；
-- 退出时崩溃：确认释放顺序是 stage -> input -> audio -> renderer -> window。
+## 7. 截图约定
+
+- 默认尺寸 800×600；
+- 菜单、play HUD、modal pause、additive debug 各保留一张；
+- 图片放在 `test/demo/bin/` 下的临时目录，不提交到仓库；
+- 截图应能看出背景、网格、控件和文字层级。

@@ -1,142 +1,127 @@
 # 事件与输入
 
-> Version: alpha5.0
-> Status: alpha
+> Version: alpha6.0
 
-alpha5.0 把事件派发拆成两套：
+alpha6.0 保留两套派发器，但接口改为 C++ 类与 RAII 连接：
 
 ```text
-窗口泵（my_window_pump）
-  └── my_ui_dispatcher      像素 UI 树（my_ui_node）
+Window::pump()
+  └── UiDispatcher                像素 UI 树（UiNode）
         ├── HUD / 菜单 / 按钮 / 滑块
-        └── my_camera_view   （像素 -> 世界坐标）
-              └── my_stage   （栈顶 -> 栈底，modal 停止）
-                    └── my_dispatcher  世界树（my_game_obj）
+        └── CameraView            （像素 -> 世界坐标）
+              └── Scene::dispatch()
+                    └── Stage      （栈顶 -> 栈底，modal 停止）
+                          └── Dispatcher  世界树（GameObject）
 ```
 
-对应模块：
+## 1. Event
 
-- [`include/core/my_event.h`](../include/core/my_event.h)
-- [`src/my_event.c`](../src/my_event.c)
-- [`src/my_ui_event.c`](../src/my_ui_event.c)
-- [`include/core/my_input.h`](../include/core/my_input.h)
-
----
-
-## 1. `my_event`
-
-```c
-struct my_event {
-    int type;
-    unsigned int flags;
-    int phase;
-    double px, py;      /* 像素坐标，左上原点 */
-    double wx, wy;      /* 世界坐标，米，左下原点 */
-    my_object* target;
-    /* key/button/gamepad/text ... */
+```cpp
+struct Event {
+    EventType type;
+    unsigned int flags;   // EventHandled / EventClicked / EventHasPixel
+    int phase;            // PhaseCapture / PhaseTarget / PhaseBubble
+    double timeMs;
+    Window* window;
+    double px, py;        // 窗口像素
+    double wx, wy;        // 世界米
+    int button, pressed, key, scancode, repeat, mods;
+    double wheelX, wheelY;
+    int gamepad, gamepadButton, gamepadAxis;
+    double gamepadValue;
+    char text[64];
+    EventTarget* target;
 };
 ```
 
-- UI 派发器只读 `px/py`；
-- 世界派发器只读 `wx/wy`；
-- `my_camera_view` 负责把 `px/py` 换成 `wx/wy`。
+事件在单帧内按值传递；`Event` 不拥有任何对象。
 
 ## 2. 监听器
 
-```c
-my_listener* my_object_listen(my_object* self, unsigned int mask,
-                              int priority,
-                              int (*call)(my_object*, my_event*, void*),
-                              void* userdata);
-my_listener* my_object_listen_capture(...);
-void my_object_unlisten(my_listener* listener);
+```cpp
+my::Connection onDown = player.listen(
+    my::EventType::MouseDown, 10, [](my::Event& ev) {
+        return ev.button == 1;
+    });
 ```
 
-- 优先级从大到小调用；
-- 返回 `MY_EV_CONSUMED` 停止冒泡；
-- 对象销毁时由 `my_event_object_cleanup()` 释放；
-- 捕获监听器只在捕获阶段和目标阶段调用。
+- 优先级高的先执行；
+- `listenCapture` 只在捕获阶段；
+- 回调返回 `true` 时设置 `EventHandled` 并停止后续监听器；
+- `Connection` 析构即取消订阅。
 
-## 3. UI 派发器
+## 3. 世界派发器
 
-```c
-void my_ui_dispatcher_init(my_ui_dispatcher*, my_window*);
-void my_ui_dispatcher_set_root(my_ui_dispatcher*, my_ui_node*);
-int  my_ui_dispatcher_dispatch_now(my_ui_dispatcher*, my_event*);
+```cpp
+Dispatcher(Window& window);
+void setRoot(World* root);
+bool dispatchNow(Event& ev);
+Connection addNotifier(int priority, std::function<bool(Event&)> handler);
+GameObject* pick(double wx, double wy);
 ```
 
-流程：
+路由规则：
 
-1. 通知链（`my_input` 在此更新动作）；
-2. 窗口捕获监听器；
-3. 像素命中测试（`world_z` 最高且包含 `px/py`）；
-4. 捕获 -> 目标 -> 冒泡（到 window UI root）；
-5. 窗口普通监听器（ESC、关闭、resize）。
+- 指针事件按 `worldZ` + 树顺序拾取；
+- 捕获：从根到目标的父链；
+- 目标：命中的对象；
+- 冒泡：从父链回到根；
+- `MouseEnter/Leave`、`FocusIn/Out` 由派发器合成。
 
-`my_window` 的默认关闭/ESC 监听器挂在 `my_window->base.listeners` 上，由 UI
-派发器在根派发之后调用。
+## 4. UI 派发器
 
-## 4. 世界派发器
-
-```c
-void my_dispatcher_init(my_dispatcher*, my_window*);
-void my_dispatcher_set_root(my_dispatcher*, my_game_obj*);
-int  my_dispatcher_dispatch_now(my_dispatcher*, my_event*);
+```cpp
+UiDispatcher(Window& window);
+void setRoot(UiNode* root);
+bool dispatchNow(Event& ev);
+UiNode* pick(double px, double py);
 ```
 
-- 根通常是 `scene->world`；
-- 命中测试用 `my_game_obj_contains(wx, wy)`；
-- 捕获/目标/冒泡沿 `my_game_obj` 父链；
-- 场景自身监听器（例如滚轮缩放）由 `my_scene_dispatch()` 在 world 派发未消费后
-  调用。
+- 使用绝对像素矩形与 `worldZ`；
+- 先调用通知链（输入映射），再调用窗口捕获监听器；
+- 路由 UI 树，最后调用窗口冒泡监听器；
+- 窗口的 ESC/关闭监听器属于冒泡阶段。
 
-## 5. 相机显示区域桥
+## 5. CameraView 桥
 
-`my_camera_view`：
+`CameraView` 是 UI 控件，也是世界事件入口：
 
-- 是 UI 节点，默认 z=-1000；
-- 指针进入/移动/按下/抬起时，把 `px/py` 映射为 `wx/wy`；
-- 调用 `event_fn`（stage 安装）或默认的 `world_input` 派发器；
-- 键盘/手柄事件默认转发给世界，但返回 `CONTINUE`，允许 ESC 继续冒泡到窗口。
-
-## 6. 应用层输入屏障
-
-应用层事件路由（demo 的 `demo_dispatch_event()`）：
-
-- 从栈顶向下遍历；
-- 跳过未 entered 的场景；
-- 遇到 modal 后停止，下方场景收不到输入；
-- additive 下层在事件未被消费时仍可收到；
-- mouse leave / window leave / focus out 会清理所有场景的 pointer 状态。
-
-## 7. 输入映射
-
-```c
-my_input* input = my_input_new();
-my_input_attach(input, my_window_ui_dispatcher(window));
-
-my_input_bind_key_pair(input, "move_x", SDLK_a, SDLK_d);
-my_input_bind_key(input, "pause", SDLK_ESCAPE);
-
-my_input_begin_frame(input);
-my_window_pump(window);
-double x = my_input_axis(input, "move_x");
+```cpp
+CameraView(Ui& ui, Camera& camera, World* world, bool fullscreen);
+void setWorldInput(Dispatcher* dispatcher);
+void setEventFn(CameraViewEventFn fn);
 ```
 
-`my_input` 挂在 UI 派发器通知链上，在 UI/场景消费事件之前更新动作状态。
+处理流程：
 
-## 8. 拾取缓存
+1. UI 派发器命中 camera view；
+2. view 把 `px/py` 换算成 `wx/wy`；
+3. 调用 `eventFn`，或把事件交给 `worldInput`；
+4. 场景示例中 `eventFn` 调用应用层 `dispatchWorldEvent()`；
+5. 应用从栈顶向下派发，遇到 modal 停止。
 
-- 世界派发器按 `world_z` 排序缓存；
-- UI 派发器按 `world_z` 排序缓存；
-- `set_z/set_size/set_anchor/set_visible/set_pickable`、树结构变化、UI 布局都会
-  使缓存失效；
-- 纯位置/旋转/缩放变化不需要失效：命中测试读取实时变换。
+## 6. 输入映射
 
-## 9. 规则
+`Input` 挂在窗口 UI 派发器的通知链上：
 
-- 事件是栈上 POD，不拥有资源；
-- 回调中不得销毁正在遍历的对象；
-- 需要销毁时置 DEAD，帧末统一回收；
-- 世界/UI 派发器不共享 focus/hover/pressed；
-- `my_event.target` 是 `my_object*`，回调按分支强转。
+```cpp
+my::Input input;
+my::Connection node = input.attach(window->uiDispatcher());
+input.bindKeyPair("move_x", SDLK_a, SDLK_d);
+input.bindKey("jump", SDLK_SPACE);
+
+input.beginFrame();
+double x = input.axis("move_x");
+bool fire = input.pressed("fire");
+```
+
+通知链在 UI 路由之前执行，因此游戏动作总能看到原始键盘/手柄事件。
+键绑定同时匹配 keycode 与 scancode；窗口默认关闭 SDL 文本输入，避免
+中文输入法吞掉 WASD。需要文字输入时调用
+`window->setTextInputEnabled(true)`。
+
+## 7. 线程与生命周期
+
+- 全部派发与输入都在主线程；
+- 监听器回调中不要销毁事件目标；需要延迟销毁时使用场景栈 `apply()`；
+- `Connection` 可以比对象活得久，但回调不能比对象活得久。

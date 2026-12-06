@@ -1,35 +1,38 @@
 /* ===========================================================================
- * include/microYoukai.h - microYoukai 统一入口
+ * include/microYoukai.h - microYoukai C++ 统一入口
  *
- * Version: alpha5.0
+ * Version: alpha6.0
  *
  * 用法：
  *   #include "microYoukai.h"
  *
- * 分层：
- *   core.h   对象、世界对象、像素 UI 节点、窗口、场景/舞台、渲染、纹理、
- *            音频、文字、事件、输入
- *   game.h   像素 UI 控件、文本标签、按钮、滑块、相机显示区域
- *
- * 依赖方向（箭头指向被依赖者）：
- *   my_object           纯类型系统
- *   my_game_obj         -> my_object
- *   my_ui_node          -> my_object
- *   my_event            -> my_game_obj / my_ui_node
- *   my_window           -> my_object / my_event
- *   my_scene            -> my_object / my_world / my_ui / my_camera
- *   my_stage            -> my_scene
- *   my_camera           -> my_game_obj
- *   my_renderer         -> my_window / my_game_obj / my_ui_node / my_camera
- *   my_text             -> my_ui_node / my_font
- *   my_ui               -> my_ui_node
- *   my_camera_view      -> my_ui / my_camera / my_world
- *   my_ui_label/button/slider -> my_ui / my_text
+ * 所有公共类型位于 namespace my，生命周期由 RAII/智能指针管理。
+ * 目标平台：Windows XP+ / POSIX；Windows 构建静态链接 gcc/libstdc++。
  * =========================================================================== */
 #ifndef MICRO_YOUKAI_MICROYOUKAI_H
 #define MICRO_YOUKAI_MICROYOUKAI_H
 
-#include "core.h"
-#include "game.h"
+#include "my/version.hpp"
+#include "my/types.hpp"
+#include "my/event.hpp"
+#include "my/event_target.hpp"
+#include "my/game_object.hpp"
+#include "my/ui_node.hpp"
+#include "my/texture.hpp"
+#include "my/font.hpp"
+#include "my/text.hpp"
+#include "my/ui.hpp"
+#include "my/ui_widgets.hpp"
+#include "my/camera.hpp"
+#include "my/camera_view.hpp"
+#include "my/dispatcher.hpp"
+#include "my/window.hpp"
+#include "my/renderer.hpp"
+#include "my/scene.hpp"
+#include "my/stage.hpp"
+#include "my/input.hpp"
+#include "my/sound.hpp"
+#include "my/music.hpp"
+#include "my/audio.hpp"
 
 #endif /* MICRO_YOUKAI_MICROYOUKAI_H */
