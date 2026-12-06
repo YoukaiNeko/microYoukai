@@ -1,6 +1,6 @@
 # 场景上下文与场景栈
 
-> Version: alpha6.0
+> Version: alpha7.0
 
 ## 1. 场景拥有什么
 
@@ -39,6 +39,21 @@ public:
 
 `Scene::update(dt)` 只在 `entered && !paused` 时调用 `onUpdate`，并递增
 `updateCount()`。
+
+场景还拥有一个玩法事件总线：
+
+```cpp
+my::EventBus& events = scene.events();       // 玩法边沿事件
+```
+
+每帧在 `Scene::update` 之后调用：
+
+```cpp
+scene.flush(dt, input);   // 遍历 world 树，每个 GameObject onFlush
+```
+
+`onFlush` 适合轮询输入/实例状态；实例状态就是对象自己的 C++ 字段。
+一次性变化用 `events().on<T>()` 订阅。
 
 ## 3. 场景栈
 

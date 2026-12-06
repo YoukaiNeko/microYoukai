@@ -67,6 +67,91 @@ void pressEscape(DemoApp& app) {
     (void)app.window->uiDispatcher().dispatchNow(ev);
 }
 
+struct ProbeEvent {
+    int value;
+
+    ProbeEvent() : value(0) {}
+    explicit ProbeEvent(int v) : value(v) {}
+};
+
+class FlushProbe : public my::GameObject {
+public:
+    explicit FlushProbe(std::string name = "probe.flush")
+        : my::GameObject(std::move(name), 0.0, 0.0),
+          flushes(0),
+          hp(100.0),
+          observedHp(0.0),
+          observedAxis(0.0),
+          observedInput(false) {}
+
+    void onFlush(double dt, my::EventBus& events) override {
+        (void)dt;
+        (void)events;
+        ++flushes;
+        observedHp = hp;
+        observedInput = input() != nullptr;
+        if (input() != nullptr) {
+            observedAxis = input()->axis("probe_left");
+        }
+    }
+
+    int flushes;
+    double hp;
+    double observedHp;
+    double observedAxis;
+    bool observedInput;
+};
+
+void testFlushAndEvents() {
+    my::World world("flush.world");
+    FlushProbe& probe = world.emplace<FlushProbe>("flush.probe");
+    probe.hp = 42.0;
+
+    my::Input input;
+    input.bindKey("probe_left", SDLK_j);
+    my::EventBus bus;
+    world.bindInput(&input);
+    world.flush(0.016, bus);
+    check(probe.flushes == 1, "world flush calls onFlush once");
+    check(probe.observedHp == 42.0,
+          "onFlush reads the instance's own field directly");
+    check(probe.observedInput,
+          "every world node receives the shared input service");
+
+    probe.setEnabled(false);
+    world.flush(0.016, bus);
+    check(probe.flushes == 1, "disabled node skips onFlush");
+    probe.setEnabled(true);
+
+    int seen = 0;
+    my::Connection connection = bus.on<ProbeEvent>(
+        [&seen](const ProbeEvent& ev) { seen = ev.value; });
+    bus.emit(ProbeEvent(7));
+    check(seen == 7, "typed event bus delivers a custom event");
+    connection.disconnect();
+    bus.emit(ProbeEvent(9));
+    check(seen == 7, "disconnected event subscriber is not called");
+
+    my::Connection first = bus.on<ProbeEvent>(
+        [&seen](const ProbeEvent& ev) { seen += ev.value; });
+    my::Connection second = bus.on<ProbeEvent>(
+        [&seen](const ProbeEvent& ev) { seen += ev.value * 10; });
+    bus.emit(ProbeEvent(2));
+    check(seen == 7 + 2 + 20, "multiple event subscribers run");
+    bus.clear();
+    check(!first.connected() && !second.connected(),
+          "clear disconnects event subscribers safely");
+
+    my::Connection survivor;
+    {
+        my::EventBus temporary;
+        survivor = temporary.on<ProbeEvent>(
+            [](const ProbeEvent&) {});
+    }
+    check(!survivor.connected(),
+          "event connection can outlive its event bus");
+}
+
 void testEventTargetCore() {
     my::World world("probe.world");
     check(!world.pickable(), "world root is not pickable");
@@ -168,7 +253,7 @@ void testUiLayer(DemoApp& app) {
 } /* namespace */
 
 int run_autotest() {
-    std::printf("=== microYoukai alpha6.0 C++ autotest ===\n");
+    std::printf("=== microYoukai %s C++ autotest ===\n", MY_VERSION_STRING);
     if (std::getenv("SDL_AUDIODRIVER") == nullptr) {
         (void)SDL_setenv("SDL_AUDIODRIVER", "dummy", 0);
     }
@@ -179,6 +264,7 @@ int run_autotest() {
           "versionNumber matches the header");
 
     testEventTargetCore();
+    testFlushAndEvents();
 
     DemoApp app;
     if (!app.create()) {
@@ -229,6 +315,55 @@ int run_autotest() {
         keyUp.key = SDLK_w;
         (void)uiInput.dispatchNow(keyUp);
         check(!app.input->down("move_y"), "keyboard release clears action");
+    }
+    {
+        check(app.input->bindKey("probe_left", SDLK_j),
+              "custom input action binds without engine names");
+        check(app.input->bindKey("probe_right", SDLK_l),
+              "custom input action binds a second direction");
+        check(app.input->bindKey("probe_up", SDLK_i),
+              "custom input action binds an up action");
+        check(app.input->bindKey("probe_down", SDLK_k),
+              "custom input action binds a down action");
+
+        my::EventBus inputEvents;
+        app.input->setEventBus(&inputEvents);
+        int actionPresses = 0;
+        int actionReleases = 0;
+        const char* actionName = nullptr;
+        my::Connection actionConnection = inputEvents.on<my::ActionEvent>(
+            [&](const my::ActionEvent& ev) {
+                if (ev.pressed) {
+                    ++actionPresses;
+                }
+                if (ev.released) {
+                    ++actionReleases;
+                }
+                actionName = ev.name;
+            });
+
+        my::Event keyDown;
+        keyDown.type = my::EventType::KeyDown;
+        keyDown.key = SDLK_j;
+        keyDown.pressed = 1;
+        (void)uiInput.dispatchNow(keyDown);
+        check(actionPresses == 1 && actionReleases == 0,
+              "action edges are emitted on key down");
+        check(actionName != nullptr &&
+                  std::strcmp(actionName, "probe_left") == 0,
+              "action edge carries the user action name");
+        const my::Vec2 dir = app.input->getVector(
+            "probe_left", "probe_right", "probe_up", "probe_down");
+        check(dir.x < -0.5 && std::fabs(dir.y) < 1e-9,
+              "getVector accepts user-defined action names");
+
+        my::Event keyUp;
+        keyUp.type = my::EventType::KeyUp;
+        keyUp.key = SDLK_j;
+        (void)uiInput.dispatchNow(keyUp);
+        check(actionReleases == 1, "action edges are emitted on key up");
+        app.input->setEventBus(nullptr);
+        actionConnection.disconnect();
     }
     {
         /* 走真实 SDL 事件队列，验证 Window::pump 到 Input 的完整链路。 */
@@ -316,6 +451,26 @@ int run_autotest() {
           "default camera is a normal world child");
     check(app.playScene->views().size() == 1,
           "scene starts with one camera view");
+    {
+        FlushProbe& sceneProbe =
+            app.world->emplace<FlushProbe>("scene.probe");
+        sceneProbe.hp = 7.0;
+        app.playScene->flush(0.016, *app.input);
+        check(sceneProbe.flushes == 1 && sceneProbe.observedHp == 7.0,
+              "Scene::flush polls an instance field through onFlush");
+        check(sceneProbe.observedInput,
+              "Scene::flush binds the shared Input to every world node");
+
+        int sceneEvents = 0;
+        my::Connection sceneEventConnection =
+            app.playScene->events().on<ProbeEvent>(
+                [&sceneEvents](const ProbeEvent& ev) {
+                    sceneEvents += ev.value;
+                });
+        app.playScene->events().emit(ProbeEvent(3));
+        check(sceneEvents == 3, "scene owns a typed event bus");
+        sceneEventConnection.disconnect();
+    }
     {
         my::Camera* minimap = app.playScene->createCamera("minimap");
         check(minimap != nullptr && minimap->parentGameObject() == app.world,

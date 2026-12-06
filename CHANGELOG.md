@@ -3,6 +3,30 @@
 本文件记录面向用户的版本变更。格式参考 Keep a Changelog，版本号遵循
 [docs/versioning.md](docs/versioning.md)。
 
+## [alpha7.0] - 2026-12-06
+
+### Added
+
+- `EventBus`：按 C++ 类型订阅/发送玩法边沿事件，不依赖 RTTI；
+- `GameObject::onFlush(double dt, EventBus&)`、`World::flush`、`Scene::flush`；
+  每个 `GameObject` 持有共享 `Input*`；
+- `Input::getVector`：四向动作名由使用者注册，不写死方向；
+- `ActionEvent` 与 `Input::setEventBus`：按键按下/松开的边沿事件；
+- `Input::axis` 支持按钮动作；
+- `Vec2` 值类型；
+- 实例状态直接使用 C++ 字段，引擎不复制状态存储；
+- 143 项 `--autotest` 检查。
+
+### Changed
+
+- 每帧顺序明确为 `Scene::update` → `Scene::flush` → `Scene::updateCameras`；
+- `GameObject::onFlush` 默认转调旧的 `onUpdate`，保持兼容；
+- 版本号更新为 `alpha7.0`（`0x00070000`）。
+
+### Fixed
+
+- 鼠标离开窗口只清理鼠标状态，不再清空键盘按键状态。
+
 ## [alpha6.0] - 2026-12-05
 
 ### Changed

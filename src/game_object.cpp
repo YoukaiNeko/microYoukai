@@ -46,12 +46,13 @@ GameObject::GameObject(std::string name, double width, double height)
     : EventTarget(std::move(name)),
       children_(),
       parent_(nullptr),
+      input_(nullptr),
       x_(0.0), y_(0.0), z_(0.0), rz_(0.0),
       sx_(1.0), sy_(1.0),
       width_(width), height_(height),
       anchorX_(0.5), anchorY_(0.5),
       render_(),
-      visible_(true), pickable_(true),
+      visible_(true), pickable_(true), enabled_(true),
       world_(), worldZ_(0.0), worldDirty_(true) {}
 
 GameObject& GameObject::addChild(std::unique_ptr<GameObject> child) {
@@ -63,6 +64,7 @@ GameObject& GameObject::addChild(std::unique_ptr<GameObject> child) {
     }
     GameObject* raw = child.get();
     raw->parent_ = this;
+    raw->input_ = input_;
     children_.push_back(std::move(child));
     raw->markDirty();
     detail::invalidateWorldPick();
@@ -192,6 +194,33 @@ GameObject& GameObject::setPickable(bool pickable) {
     return *this;
 }
 
+GameObject& GameObject::setEnabled(bool enabled) {
+    enabled_ = enabled;
+    return *this;
+}
+
+void GameObject::bindInput(Input* input) {
+    input_ = input;
+    for (std::size_t i = 0; i < children_.size(); ++i) {
+        children_[i]->bindInput(input);
+    }
+}
+
+void GameObject::onFlush(double dt, EventBus& events) {
+    (void)events;
+    onUpdate(static_cast<float>(dt));
+}
+
+void GameObject::flushTree(double dt, EventBus& events) {
+    if (!enabled_) {
+        return;
+    }
+    onFlush(dt, events);
+    for (std::size_t i = 0; i < children_.size(); ++i) {
+        children_[i]->flushTree(dt, events);
+    }
+}
+
 void GameObject::setWorldDirtyTree() {
     markDirty();
 }
@@ -295,6 +324,10 @@ World::World(std::string name)
     setVisible(true);
     setPickable(false);
     setColor(0.0, 0.0, 0.0, 0.0);
+}
+
+void World::flush(double dt, EventBus& events) {
+    flushTree(dt, events);
 }
 
 } /* namespace my */

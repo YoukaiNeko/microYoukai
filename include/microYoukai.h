@@ -1,7 +1,7 @@
 /* ===========================================================================
  * include/microYoukai.h - microYoukai C++ 统一入口
  *
- * Version: alpha6.0
+ * Version: alpha7.0
  *
  * 用法：
  *   #include "microYoukai.h"
@@ -16,6 +16,7 @@
 #include "my/types.hpp"
 #include "my/event.hpp"
 #include "my/event_target.hpp"
+#include "my/event_bus.hpp"
 #include "my/game_object.hpp"
 #include "my/ui_node.hpp"
 #include "my/texture.hpp"

@@ -19,6 +19,8 @@
 namespace my {
 
 class Renderer;
+class Input;
+class EventBus;
 
 class GameObject : public EventTarget {
 public:
@@ -102,9 +104,20 @@ public:
     void worldToLocal(double wx, double wy, double* lx, double* ly);
     bool contains(double wx, double wy);
 
-    /* 可选更新回调；应用可以遍历世界树调用。 */
+    /* 每个节点共享同一个 Input 服务指针；onFlush 里直接轮询。 */
+    Input* input() const { return input_; }
+    void bindInput(Input* input);
+
+    bool enabled() const { return enabled_; }
+    GameObject& setEnabled(bool enabled);
+
+    /* 每帧轮询钩子；默认转调旧的 onUpdate，保持兼容。 */
+    virtual void onFlush(double dt, EventBus& events);
     virtual void onUpdate(float dt) { (void)dt; }
     virtual void onRender(Renderer& renderer) { (void)renderer; }
+
+    /* World::flush 使用；父节点先于子节点，跳过 disabled 子树。 */
+    void flushTree(double dt, EventBus& events);
 
 protected:
     void setWorldDirtyTree();
@@ -113,6 +126,7 @@ protected:
 
 private:
     GameObject* parent_;
+    Input* input_;
 
     double x_, y_, z_;
     double rz_;
@@ -122,6 +136,7 @@ private:
     RenderProps render_;
     bool visible_;
     bool pickable_;
+    bool enabled_;
 
     Mat2x3 world_;
     double worldZ_;
@@ -132,6 +147,9 @@ private:
 class World : public GameObject {
 public:
     explicit World(std::string name = "world");
+
+    /* 遍历整棵世界树调用 onFlush。 */
+    void flush(double dt, EventBus& events);
 };
 
 } /* namespace my */

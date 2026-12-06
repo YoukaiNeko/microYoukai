@@ -76,6 +76,7 @@
 		<Unit filename="include/my/types.hpp" />
 		<Unit filename="include/my/event.hpp" />
 		<Unit filename="include/my/event_target.hpp" />
+		<Unit filename="include/my/event_bus.hpp" />
 		<Unit filename="include/my/game_object.hpp" />
 		<Unit filename="include/my/ui_node.hpp" />
 		<Unit filename="include/my/texture.hpp" />
@@ -115,6 +116,9 @@
 			<Option compilerVar="CPP" />
 		</Unit>
 		<Unit filename="src/event_target.cpp">
+			<Option compilerVar="CPP" />
+		</Unit>
+		<Unit filename="src/event_bus.cpp">
 			<Option compilerVar="CPP" />
 		</Unit>
 		<Unit filename="src/game_object.cpp">

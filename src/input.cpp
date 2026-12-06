@@ -4,6 +4,7 @@
 #include "my/input.hpp"
 
 #include "my/dispatcher.hpp"
+#include "my/event_bus.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -37,7 +38,7 @@ bool held(const std::vector<int>& keys, const std::vector<int>& scancodes,
 
 Input::Input()
     : actions_(), bindings_(), keys_(), scancodes_(), mouse_(),
-      gamepadButtons_(), gamepadAxes_(), deadzone_(0.2) {
+      gamepadButtons_(), gamepadAxes_(), deadzone_(0.2), eventBus_(nullptr) {
     for (int i = 0; i < 8; ++i) {
         mouse_[i] = false;
     }
@@ -218,12 +219,17 @@ void Input::handleEvent(const Event& ev) {
         break;
 
     case EventType::FocusOut:
-    case EventType::WindowLeave:
         keys_.clear();
         scancodes_.clear();
         for (int i = 0; i < 8; ++i) mouse_[i] = false;
         for (int i = 0; i < 32; ++i) gamepadButtons_[i] = false;
         for (int i = 0; i < 8; ++i) gamepadAxes_[i] = 0.0;
+        changed = true;
+        break;
+
+    case EventType::WindowLeave:
+        /* 鼠标离开窗口只清鼠标；键盘状态仍由 FocusOut 负责。 */
+        for (int i = 0; i < 8; ++i) mouse_[i] = false;
         changed = true;
         break;
 
@@ -262,7 +268,8 @@ double Input::axis(const std::string& action) const {
         if (binding.action != id) {
             continue;
         }
-        if (binding.kind == BindKind::Axis) {
+        switch (binding.kind) {
+        case BindKind::Axis:
             if (held(keys_, scancodes_, binding.positive,
                      binding.positiveScan)) {
                 value += 1.0;
@@ -271,16 +278,49 @@ double Input::axis(const std::string& action) const {
                      binding.negativeScan)) {
                 value -= 1.0;
             }
-        } else if (binding.kind == BindKind::GamepadAxis &&
-                   binding.code >= 0 && binding.code < 8) {
-            const double raw = applyDeadzone(gamepadAxes_[binding.code],
-                                             deadzone_);
-            value += binding.invert ? -raw : raw;
+            break;
+        case BindKind::Key:
+            if (held(keys_, scancodes_, binding.code, binding.codeScan)) {
+                value += 1.0;
+            }
+            break;
+        case BindKind::Mouse:
+            if (binding.code >= 0 && binding.code < 8 &&
+                mouse_[binding.code]) {
+                value += 1.0;
+            }
+            break;
+        case BindKind::GamepadButton:
+            if (binding.code >= 0 && binding.code < 32 &&
+                gamepadButtons_[binding.code]) {
+                value += 1.0;
+            }
+            break;
+        case BindKind::GamepadAxis:
+            if (binding.code >= 0 && binding.code < 8) {
+                const double raw =
+                    applyDeadzone(gamepadAxes_[binding.code], deadzone_);
+                value += binding.invert ? -raw : raw;
+            }
+            break;
         }
     }
     if (value < -1.0) value = -1.0;
     if (value > 1.0) value = 1.0;
     return value;
+}
+
+Vec2 Input::getVector(const std::string& left, const std::string& right,
+                      const std::string& up,
+                      const std::string& down) const {
+    Vec2 result(axis(right) - axis(left), axis(up) - axis(down));
+    const double lengthSquared = result.lengthSquared();
+    if (lengthSquared > 1.0) {
+        const double scale = 1.0 / std::sqrt(lengthSquared);
+        result.x *= scale;
+        result.y *= scale;
+    }
+    return result;
 }
 
 void Input::beginFrame() {
@@ -348,11 +388,31 @@ void Input::recompute() {
         action.down = down;
         if (!wasDown && down) {
             action.pressed = true;
+            emitAction(static_cast<int>(i), true);
         }
         if (wasDown && !down) {
             action.released = true;
+            emitAction(static_cast<int>(i), false);
         }
     }
+}
+
+void Input::emitAction(int action, bool pressed) {
+    if (eventBus_ == nullptr || action < 0 ||
+        action >= static_cast<int>(actions_.size())) {
+        return;
+    }
+    ActionEvent ev;
+    ev.action = action;
+    ev.name = actions_[static_cast<std::size_t>(action)].name.c_str();
+    ev.pressed = pressed;
+    ev.released = !pressed;
+    ev.value = pressed ? axis(ev.name) : 0.0;
+    eventBus_->emit(ev);
+}
+
+int Input::actionId(const std::string& name) const {
+    return findAction(name);
 }
 
 int Input::actionCount() const {

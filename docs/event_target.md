@@ -1,8 +1,8 @@
 # 事件目标与所有权
 
-> Version: alpha6.0
+> Version: alpha7.0
 
-alpha6.0 删除了 C 时代的 `my::Object` 类型系统：没有 `typeName()`、没有
+alpha7.0 删除了 C 时代的 `my::Object` 类型系统：没有 `typeName()`、没有
 手动 vtable、没有 `magic`、引用计数和首成员继承。现在只剩一个很薄的
 `my::EventTarget`，职责是“接收事件”：
 

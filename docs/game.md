@@ -1,8 +1,8 @@
 # 应用运行时：Window + Renderer + Stage + Scene
 
-> Version: alpha6.0
+> Version: alpha7.0
 
-alpha6.0 的运行时由应用显式组装，全部对象使用 C++ RAII：
+alpha7.0 的运行时由应用显式组装，全部对象使用 C++ RAII：
 
 ```text
 my::Window       SDL 窗口、GL 上下文、像素 UI 输入泵、私有 UI 根
@@ -71,8 +71,10 @@ public:
 input.beginFrame()
 window.pump()
 for each scene:
-    scene.update(dt)
-    if scene.active(): scene.updateCameras(dt)
+    scene.update(dt)                 // Scene 级钩子
+    if scene.active():
+        scene.flush(dt, input)       // 每个 GameObject onFlush
+        scene.updateCameras(dt)
 audio.update()
 window.uiRoot().update()
 
@@ -174,7 +176,39 @@ scene.createView(*minimap, 10.0, 10.0, 200.0, 150.0);
 应用在 scene update 之后调用 `scene.updateCameras(dt)`，所有相机的跟随
 在同一帧生效。
 
-## 8. 退出与释放
+## 8. 状态与事件
+
+- **实例状态**：就是普通的 C++ 字段，例如 `Enemy::hp`；持有目标实例后直接
+  `target->hp`，不需要额外状态容器。
+- **输入状态**：`input()->getVector("left", "right", "up", "down")`，名字由
+  使用者注册；`Scene::flush` 把同一个 `Input*` 绑定到每个节点。
+- **边沿事件**：`scene.events().on<T>()` / `emit(T{...})`；输入边沿可用
+  `my::ActionEvent`。
+- **树形事件**：`EventTarget::listen(EventType, ...)` 仍用于 UI/指针/窗口。
+
+```cpp
+class Enemy : public my::GameObject {
+public:
+    double hp = 100.0;
+};
+
+void Controller::onFlush(double dt, my::EventBus& events) {
+    (void)dt;
+    (void)events;
+    if (input() != nullptr) {
+        my::Vec2 dir = input()->getVector(
+            "move_left", "move_right", "move_up", "move_down");
+    }
+    if (target_->hp <= 0.0) { /* 持续条件 */ }
+}
+
+struct Defeated { my::GameObject* enemy; int score; };
+my::Connection c = scene.events().on<Defeated>(
+    [](const Defeated& e) { /* score += e.score */ });
+scene.events().emit(Defeated{enemy, 100});
+```
+
+## 9. 退出与释放
 
 按声明逆序销毁即可：
 

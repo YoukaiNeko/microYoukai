@@ -1,16 +1,21 @@
 # microYoukai
 
-> Version: alpha6.0
+> Version: alpha7.0
 > Status: alpha
 > Target: Windows XP+ / POSIX
 > Language: C++14 (`namespace my`)
 
 microYoukai 是一个使用 C++ 编写的 2D 游戏引擎，基于 SDL2 与 OpenGL 1.4+。
-alpha6.0 将公共 API 从 C 内核风格整体迁移到 C++：
+alpha7.0 在 alpha6.0 的 C++ API 上增加了通用事件/轮询服务：
 
-- 类型系统由 C++ 继承与虚函数表达，删除 `my_*` 结构体 + `ops` 行为表；
+- **状态（State）**：就是实例自己的 C++ 字段，例如 `Enemy::hp`；
+  持有目标实例即可轮询，不复制到额外的状态表；
+- **事件（Event）**：输入/UI 继续使用树形 `Event`，玩法使用类型化
+  `EventBus`，两者都返回 RAII `Connection`；
+- **轮询钩子**：`World::flush` 遍历启用节点调用 `GameObject::onFlush`；
+  每个节点持有同一个 `Input*`，可直接轮询输入；
+- **输入动作**：`Input::getVector` 接受用户注册的动作名，不写死方向；
 - 对象生命周期由容器 `unique_ptr`、共享资源 `shared_ptr` 与 RAII 连接句柄管理；
-- 不再暴露 `get/put/free`、`calloc`、首成员继承、`MY_CONTAINER_OF`；
 - 公开入口为 `#include "microYoukai.h"`，全部类型位于 `namespace my`；
 - Windows 构建仍静态链接 gcc/libstdc++ 运行时，PE 子系统版本固定为 5.01，
   可直接在 Windows XP 上运行。
@@ -55,6 +60,7 @@ my::Stage
     ├── Ui*                    场景 UI 层（attach 到 Window 的 UI 根）
     ├── Camera*                默认相机（观察）
     ├── CameraView*            默认显示区域（由 Ui 拥有）
+    ├── EventBus               场景级类型化事件
     └── Dispatcher             世界事件派发器
 ```
 
@@ -62,6 +68,13 @@ my::Stage
 
 - **事件目标**：`my::EventTarget` 只用 C++ 虚函数提供 `listen()` 与 `onEvent()`；
   不再有 `typeName()` 或父指针，父子关系属于各自的树节点类型；
+- **实例状态**：直接使用 C++ 字段（例如 `double hp`）；持有目标实例就能读取，
+  引擎不复制一份状态存储；
+- **输入服务**：每个 `GameObject` 通过 `input()` 持有同一个 `Input*`，
+  `onFlush` 里直接轮询；
+- **玩法事件**：`my::EventBus` 按 C++ 类型订阅/发送，不依赖 RTTI，
+  不占用 `EventType` 的 32 位；
+- **每帧轮询**：`GameObject::onFlush(double dt, EventBus& events)`，由 `Scene::flush` 驱动；
 - **世界对象**：`my::GameObject`，米制坐标、锚点、旋转/缩放、世界矩阵、命中测试；
 - **像素 UI**：`my::UiNode`，绝对像素矩形、像素 z、纹理/颜色/UV；
 - **窗口**：`my::Window::create()`，拥有 SDL 窗口、GL 上下文、UI 根与输入泵；
@@ -72,14 +85,15 @@ my::Stage
   modal/additive 与延迟切换；
 - **文本**：`my::Text` 是像素 UI 节点；
 - **音频**：`my::Audio` + `my::Sound` / `my::Music`；
-- **输入**：`my::Input` 把键鼠/手柄映射为具名动作。
+- **输入**：`my::Input` 把键鼠/手柄映射为具名动作，`getVector` 使用用户动作名。
 
 ## API 分层
 
 | 头文件 | 内容 |
 |---|---|
 | [`microYoukai.h`](include/microYoukai.h) | 一次引入全部公共类型 |
-| [`my/types.hpp`](include/my/types.hpp) | `Mat2x3`、`Color`、`UiRect`、`RenderProps` |
+| [`my/types.hpp`](include/my/types.hpp) | `Mat2x3`、`Vec2`、`Color`、`UiRect`、`RenderProps` |
+| [`my/event_bus.hpp`](include/my/event_bus.hpp) | `EventBus` |
 | [`my/event_target.hpp`](include/my/event_target.hpp) | `EventTarget`、`Connection` |
 | [`my/game_object.hpp`](include/my/game_object.hpp) | `GameObject`、`World` |
 | [`my/ui_node.hpp`](include/my/ui_node.hpp) | `UiNode` |
@@ -93,7 +107,7 @@ my::Stage
 | [`my/camera_view.hpp`](include/my/camera_view.hpp) | `CameraView` |
 | [`my/dispatcher.hpp`](include/my/dispatcher.hpp) | `Dispatcher`、`UiDispatcher` |
 | [`my/event.hpp`](include/my/event.hpp) | `Event`、`EventType` |
-| [`my/input.hpp`](include/my/input.hpp) | `Input` |
+| [`my/input.hpp`](include/my/input.hpp) | `Input`、`ActionEvent` |
 | [`my/audio.hpp`](include/my/audio.hpp) | `Audio`、`Sound`、`Music` |
 | [`my/texture.hpp`](include/my/texture.hpp) | `Texture` |
 | [`my/font.hpp`](include/my/font.hpp) | `Font` |
@@ -103,7 +117,7 @@ my::Stage
 
 ```cpp
 std::printf("%s (%#x)\n", my::versionString(), my::versionNumber());
-/* alpha6.0 (0x60000) */
+/* alpha7.0 (0x70000) */
 ```
 
 ## 最小运行时
@@ -137,12 +151,17 @@ int main() {
     stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
     stage.apply();
 
+    my::Input input;
+    my::Connection inputNode = input.attach(window->uiDispatcher());
+
     while (!window->shouldClose()) {
+        input.beginFrame();
         window->pump();
         for (int i = 0; i < stage.count(); ++i) {
             my::Scene* scene = stage.at(i);
             scene->update(1.0 / 60.0);
             if (scene->active()) {
+                scene->flush(1.0 / 60.0, input);
                 scene->updateCameras(1.0 / 60.0);
             }
         }
@@ -181,6 +200,70 @@ my::UiButton& start = ui.emplace<my::UiButton>(
 start.setAnchor(0.5, 0.5);
 my::Connection click = start.listen(my::EventType::MouseUp, 10,
     [](my::Event& ev) { return ev.clicked(); });
+```
+
+`onFlush` 直接轮询实例字段和共享 Input：
+
+```cpp
+class Enemy : public my::GameObject {
+public:
+    double hp = 100.0;
+};
+
+class PlayerController : public my::GameObject {
+public:
+    explicit PlayerController(Enemy& target)
+        : my::GameObject("player.controller", 0.0, 0.0),
+          target_(&target) {}
+
+    void onFlush(double dt, my::EventBus& events) override {
+        (void)events;
+        if (input() == nullptr) {
+            return;
+        }
+        const my::Vec2 dir = input()->getVector(
+            "move_left", "move_right", "move_up", "move_down");
+        setPosition(x() + dir.x * 4.5 * dt,
+                    y() + dir.y * 4.5 * dt);
+
+        // 持有目标实例即可轮询，不需要额外状态表
+        if (target_->hp <= 0.0) {
+            // 持续条件
+        }
+    }
+
+private:
+    Enemy* target_;
+};
+```
+
+`Scene::flush` 会把同一个 `Input` 绑定到 world 树的每个节点，
+所以 `input()` 在 `onFlush` 里始终可用。
+
+玩法边沿事件用 `EventBus`：
+
+```cpp
+struct Defeated {
+    my::GameObject* enemy;
+    int score;
+};
+
+my::Connection killed = scene.events().on<Defeated>(
+    [&](const Defeated& e) {
+        score += e.score;
+    });
+
+scene.events().emit(Defeated{enemy, 100});
+```
+
+`Input` 的边沿事件（按下/松开）也可以订阅：
+
+```cpp
+my::Connection edge = scene.events().on<my::ActionEvent>(
+    [](const my::ActionEvent& e) {
+        if (e.pressed) { /* ... */ }
+    });
+input.setEventBus(&scene.events());
 ```
 
 ## 场景栈与 UI 层
@@ -248,12 +331,12 @@ win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
 应看到 `MajorSubsystemVersion 5`、`MinorSubsystemVersion 1`，且没有
 `libstdc++-6.dll` / `libgcc_s_*.dll` 导入。
 
-## 本次 alpha6.0 验证
+## 本次 alpha7.0 验证
 
 - 干净构建：Debug / Release 无 warning / error；
-- `--autotest`：123 checks，0 failures（Debug 与 Release）；
+- `--autotest`：143 checks，0 failures（Debug 与 Release）；
 - `--selftest`：PASS，0 fail / 0 warn；
-- 23 个公共头文件独立编译通过；
+- 24 个公共头文件独立编译通过；
 - demo 菜单、世界 HUD、modal 暂停层与 additive 调试层截图检查通过；
 - PE 子系统 5.1，未依赖 libstdc++ / libgcc DLL。
 
@@ -263,7 +346,7 @@ win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
 |---|---|
 | [docs/game.md](docs/game.md) | 应用运行时：window/renderer/stage/scene/UI 主循环 |
 | [docs/scene.md](docs/scene.md) | 场景上下文、场景栈、modal/additive、UI 层 |
-| [docs/api.md](docs/api.md) | alpha6.0 公共 API 速查 |
+| [docs/api.md](docs/api.md) | alpha7.0 公共 API 速查 |
 | [docs/migration.md](docs/migration.md) | C API 到 C++ API 的迁移对照 |
 | [docs/event_target.md](docs/event_target.md) | 事件目标与所有权 |
 | [docs/events.md](docs/events.md) | 世界/UI 事件派发 |

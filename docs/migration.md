@@ -47,24 +47,20 @@ alpha6.0 是破坏性 API 变更：公共头文件不再提供 `my_*` C 函数�
 ## 3. 行为表 → 虚函数
 
 alpha5.0：
-
-```c
+`c
 static const my_game_obj_ops ops = {
     &type, init, flush, render, event
 };
-my_game_obj_init(obj, &ops, ...);
-```
+my_game_obj_init(obj, &ops, ...);`
 
 alpha6.0：
-
-```cpp
+`cpp
 class Enemy : public my::GameObject {
 public:
     Enemy() : my::GameObject("enemy", 1.0, 1.0) {}
     void onUpdate(float dt) override { /* ... */ }
     bool onEvent(my::Event& ev) override { /* ... */ return false; }
-};
-```
+};`
 
 - `init` → 构造函数；
 - `flush` → `onUpdate`；
@@ -75,15 +71,12 @@ public:
 ## 4. 场景钩子
 
 alpha5.0：
-
-```c
+`c
 static const my_scene_ops ops = { enter, leave, pause, resume, update };
-my_scene_set_ops(scene, &ops, app);
-```
+my_scene_set_ops(scene, &ops, app);`
 
 alpha6.0：
-
-```cpp
+`cpp
 class MainScene : public my::Scene {
 public:
     explicit MainScene(my::Window& window) : my::Scene(window, "main") {}
@@ -92,12 +85,10 @@ public:
     void onPause() override {}
     void onResume() override {}
     void onUpdate(double dt) override {}
-};
-```
+};`
 
 ## 5. 创建与销毁
-
-```cpp
+`cpp
 auto window = my::Window::create("game", 800, 600);
 auto renderer = my::Renderer::create(*window);
 my::Stage stage(*window);
@@ -105,8 +96,7 @@ my::Stage stage(*window);
 stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
 stage.apply();
 
-// 退出：stage → renderer → window
-```
+// 退出：stage → renderer → window`
 
 `Window::create` / `Renderer::create` / `Audio::create` 失败返回空指针，
 原因在 `SDL_GetError()`；其余对象通过构造函数创建，不抛异常
@@ -129,3 +119,15 @@ stage.apply();
 6. 世界/UI 子对象改用 `emplace`，不再手动 `new` + `add_child`；
 7. 纹理/字体/音频资源改为 `shared_ptr`；
 8. 重新编译并运行 `--autotest` 与 `--selftest`。
+
+## 8. alpha6.0 → alpha7.0
+
+alpha7.0 是增量升级，alpha6.0 的源码继续可用：
+
+- `GameObject::onUpdate` 仍会被 `onFlush` 默认调用；
+- 新增 `onFlush(double dt, EventBus&)`，用于每帧轮询状态；
+- 实例状态就是对象自己的 C++ 字段，持有目标实例即可读取；
+- 新增 `EventBus`，玩法边沿事件按 C++ 类型订阅；
+- 每个 `GameObject` 持有共享 `Input*`，`Scene::flush` 自动绑定；
+- 新增 `Input::getVector` / `ActionEvent`，动作名不写死；
+- `Scene::flush(dt, input)` 由应用每帧调用。

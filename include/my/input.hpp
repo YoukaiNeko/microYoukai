@@ -5,6 +5,7 @@
 #define MICRO_YOUKAI_MY_INPUT_HPP
 
 #include "my/event_target.hpp"
+#include "my/types.hpp"
 
 #include <string>
 #include <vector>
@@ -12,6 +13,21 @@
 namespace my {
 
 class UiDispatcher;
+class EventBus;
+
+/* 动作边沿事件；成功订阅后由 Input 在 pressed/released 时发出。
+ * action 是 Input 内部稳定索引，name 在 Input 存活期间有效。 */
+struct ActionEvent {
+    int action;
+    const char* name;
+    bool pressed;
+    bool released;
+    double value;
+
+    ActionEvent()
+        : action(-1), name(nullptr), pressed(false), released(false),
+          value(0.0) {}
+};
 
 class Input {
 public:
@@ -36,6 +52,10 @@ public:
     /* 挂到窗口 UI 派发器的通知链；Connection 析构时自动摘链。 */
     Connection attach(UiDispatcher& dispatcher);
 
+    /* 动作边沿事件出口；不拥有 EventBus。 */
+    void setEventBus(EventBus* bus) { eventBus_ = bus; }
+    EventBus* eventBus() const { return eventBus_; }
+
     void beginFrame();
 
     bool down(const std::string& action) const;
@@ -43,8 +63,14 @@ public:
     bool released(const std::string& action) const;
     double axis(const std::string& action) const;
 
+    /* 四个动作名由使用者注册，引擎不内置任何方向名。
+     * 返回长度 <= 1 的二维向量，斜向自动归一化。 */
+    Vec2 getVector(const std::string& left, const std::string& right,
+                   const std::string& up, const std::string& down) const;
+
     int actionCount() const;
     const char* actionName(int index) const;
+    int actionId(const std::string& name) const;
 
 private:
     friend class UiDispatcher;
@@ -89,6 +115,7 @@ private:
                     int positive, bool invert);
     void handleEvent(const Event& ev);
     void recompute();
+    void emitAction(int action, bool pressed);
 
     std::vector<Action> actions_;
     std::vector<Binding> bindings_;
@@ -98,6 +125,7 @@ private:
     bool gamepadButtons_[32];
     double gamepadAxes_[8];
     double deadzone_;
+    EventBus* eventBus_;
 };
 
 } /* namespace my */

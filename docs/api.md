@@ -1,4 +1,4 @@
-# microYoukai alpha6.0 C++ API 速查
+# microYoukai alpha7.0 C++ API 速查
 
 > Target: Windows XP+ / POSIX
 > Toolchain: C++14 + SDL2 + OpenGL 1.4+（固定管线，POT 纹理）
@@ -86,21 +86,27 @@ GameObject& setColor(double r, double g, double b, double a);
 GameObject& setAlpha(double alpha);
 GameObject& setVisible(bool visible);
 GameObject& setPickable(bool pickable);
+GameObject& setEnabled(bool enabled);
+
+Input* input() const;
+void bindInput(Input* input);
+
+virtual void onFlush(double dt, EventBus& events);  // 每帧轮询钩子
+virtual void onUpdate(float dt);           // 兼容旧写法；onFlush 默认转调
+virtual void onRender(Renderer& renderer);
 
 const Mat2x3& worldMatrix();
 double worldX(), worldY(), worldZ(), worldRotation();
 void worldScale(double* sx, double* sy);
 void worldToLocal(double wx, double wy, double* lx, double* ly);
 bool contains(double wx, double wy);
-
-virtual void onUpdate(float dt);
-virtual void onRender(Renderer& renderer);
 ```
 
 `addChild`/`emplace` 成功即把子对象所有权交给父节点。外部保存的
 `GameObject*` 是观察指针。
 
-`World` 是 0 尺寸世界根：不绘制自身、不参与拾取。
+`World` 是 0 尺寸世界根：不绘制自身、不参与拾取；`World::flush(ctx)`
+遍历整棵世界树调用 `onFlush`。
 
 ---
 
@@ -193,11 +199,14 @@ CameraView* view() const;    // 默认显示区域；uiOnly 时为 nullptr
 const std::vector<CameraView*>& views() const;
 Dispatcher& dispatcher();
 
+EventBus& events();
+
 Camera* createCamera(const std::string& name = "camera");
 CameraView& createView(Camera& camera, double x, double y, double w,
                        double h);
 CameraView& createView(Camera& camera);
 void updateCameras(double dt);
+void flush(double dt, Input& input);
 
 void update(double dt);
 
@@ -316,7 +325,68 @@ const char* glRenderer() const;
 
 ---
 
-## 9. 事件
+## 9. 状态与事件
+
+状态是实例自己的 C++ 字段；持有目标实例即可读取，引擎不复制存储：
+
+```cpp
+class Enemy : public my::GameObject {
+public:
+    double hp = 100.0;
+};
+
+Enemy* target = ...;
+double hp = target->hp;      // 直接轮询
+```
+
+`onFlush` 里通过 `input()` 轮询共享的 Input：
+
+```cpp
+void Controller::onFlush(double dt, my::EventBus& events) {
+    (void)dt;
+    (void)events;
+    if (input() == nullptr) {
+        return;
+    }
+    my::Vec2 dir = input()->getVector(
+        "move_left", "move_right", "move_up", "move_down");
+}
+```
+
+`Scene::flush(dt, input)` 会把同一个 `Input*` 绑定到 world 树的每个节点。
+
+玩法边沿事件用类型化 `EventBus`：
+
+```cpp
+struct Defeated {
+    my::GameObject* enemy;
+    int score;
+};
+
+my::Connection c = scene.events().on<Defeated>(
+    [](const Defeated& e) { /* ... */ });
+scene.events().emit(Defeated{enemy, 100});
+c.disconnect();
+```
+
+```cpp
+template <typename T>
+Connection EventBus::on(std::function<void(const T&)> handler);
+template <typename T>
+void EventBus::emit(const T& event);
+void EventBus::clear();
+```
+
+
+`onFlush` 的参数直接展开为帧时间和场景事件总线：
+
+```cpp
+virtual void onFlush(double dt, EventBus& events);
+```
+
+输入通过每个节点的 `input()` 访问；实例状态通过对象字段读取。
+
+`Event`（输入/UI）与 `EventBus`（玩法）分离：
 
 ```cpp
 enum class EventType { None, Quit, Resize, FocusIn, FocusOut, KeyDown,
@@ -375,13 +445,22 @@ void setRoot(UiNode* root);
 
 ```cpp
 Input input;
-input.bindKeyPair("move_x", SDLK_a, SDLK_d);
+input.bindKey("move_left", SDLK_a);       // 名字由使用者定义
+input.bindKey("move_left", SDLK_LEFT);
+input.bindKey("move_right", SDLK_d);
+input.bindKey("move_right", SDLK_RIGHT);
+input.bindKey("move_up", SDLK_w);
+input.bindKey("move_up", SDLK_UP);
+input.bindKey("move_down", SDLK_s);
+input.bindKey("move_down", SDLK_DOWN);
 input.bindKey("jump", SDLK_SPACE);
-input.bindGamepadAxis("move_x", SDL_CONTROLLER_AXIS_LEFTX, false);
 Connection node = input.attach(window.uiDispatcher());
+input.setEventBus(&scene.events());
 
 input.beginFrame();
-double axis = input.axis("move_x");
+Vec2 dir = input.getVector("move_left", "move_right",
+                           "move_up", "move_down");
+double jump = input.axis("jump");
 
 auto audio = Audio::create();
 auto click = audio->loadSound("click.wav");
@@ -403,7 +482,8 @@ audio->update();
 |---|---|---|
 | `GameObject` 子节点 | 父 `GameObject`（`unique_ptr`） | 观察 |
 | `UiNode` 子节点 | 父 `UiNode`（`unique_ptr`） | 观察 |
-| `World` / `Camera` / `Ui` | `Scene` | 观察 |
+| `World` / `Ui` | `Scene` | 观察 |
+| `Camera` | `World` 树 | 观察 |
 | `Scene` | `Stage`（`unique_ptr`） | 观察 |
 | `Ui` 场景层 | `Scene`（`shared_ptr`）；窗口根只观察 | 观察 |
 | `Texture` / `Font` / `Sound` / `Music` | `shared_ptr` | 共享 |

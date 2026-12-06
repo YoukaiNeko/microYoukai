@@ -69,6 +69,7 @@ private:
     friend class EventTarget;
     friend class UiDispatcher;
     friend class Dispatcher;
+    friend class EventBus;
 
     explicit Connection(std::shared_ptr<detail::ListenState> state);
 

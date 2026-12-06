@@ -10,6 +10,7 @@
 #include "my/camera.hpp"
 #include "my/camera_view.hpp"
 #include "my/dispatcher.hpp"
+#include "my/event_bus.hpp"
 #include "my/event_target.hpp"
 #include "my/ui.hpp"
 
@@ -22,6 +23,7 @@ namespace my {
 class Window;
 class World;
 class CameraView;
+class Input;
 
 enum class SceneMode : int {
     Normal = 0,
@@ -48,6 +50,10 @@ public:
     const std::vector<CameraView*>& views() const { return views_; }
     Dispatcher& dispatcher() { return dispatcher_; }
 
+    /* 场景级通用服务。 */
+    EventBus& events() { return events_; }
+    const EventBus& events() const { return events_; }
+
     /* 在 world 下新建相机；调用者只持有观察指针，world 拥有它。
      * uiOnly 场景没有 world，返回 nullptr。 */
     Camera* createCamera(const std::string& name = "camera");
@@ -72,6 +78,9 @@ public:
 
     void update(double dt);
 
+    /* 遍历 world 树，对每个启用的 GameObject 调用 onFlush。 */
+    void flush(double dt, Input& input);
+
     virtual void onEnter() {}
     virtual void onLeave() {}
     virtual void onPause() {}
@@ -88,6 +97,7 @@ private:
 
     Window* window_;
     Dispatcher dispatcher_;
+    EventBus events_;
     std::unique_ptr<World> world_;
     Camera* camera_;
     std::shared_ptr<Ui> ui_;

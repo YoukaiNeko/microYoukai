@@ -12,6 +12,16 @@ namespace my {
 
 class Texture;
 
+/* 2D 标量向量，用于输入轴等；不参与世界变换。 */
+struct Vec2 {
+    double x, y;
+
+    Vec2() : x(0.0), y(0.0) {}
+    Vec2(double vx, double vy) : x(vx), y(vy) {}
+
+    double lengthSquared() const { return x * x + y * y; }
+};
+
 /* 2D 仿射矩阵：x' = a*x + c*y + e，y' = b*x + d*y + f。 */
 struct Mat2x3 {
     double a, b;

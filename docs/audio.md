@@ -1,6 +1,6 @@
 # 音频子系统
 
-> Version: alpha6.0
+> Version: alpha7.0
 > Backend: SDL2_mixer 2.0.4
 
 `my::Audio` 负责设备、解码器、音效播放、音乐流和音量总线。音频是可选能力：

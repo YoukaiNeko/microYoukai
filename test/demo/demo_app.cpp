@@ -804,6 +804,7 @@ void DemoApp::update(double delta) {
         }
         scene->update(delta);
         if (scene->active()) {
+            scene->flush(delta, *input);
             scene->updateCameras(delta);
         }
     }
@@ -1118,7 +1119,7 @@ int run_demo(int frames, const char* shotPath, const char* scene) {
         app.syncFocus();
     }
 
-    std::printf("=== microYoukai alpha6.0 C++ stage demo ===\n");
+    std::printf("=== microYoukai %s C++ stage demo ===\n", MY_VERSION_STRING);
     std::printf("  version: %s (%#06x)\n", my::versionString(),
                 my::versionNumber());
     std::printf("  GL     : %s\n", app.renderer->glVersion());

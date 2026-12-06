@@ -3,6 +3,7 @@
  * =========================================================================== */
 #include "my/scene.hpp"
 
+#include "my/input.hpp"
 #include "my/window.hpp"
 
 namespace my {
@@ -11,6 +12,7 @@ Scene::Scene(Window& window, std::string name, bool uiOnly)
     : EventTarget(std::move(name)),
       window_(&window),
       dispatcher_(window),
+      events_(),
       world_(),
       camera_(nullptr),
       ui_(),
@@ -50,6 +52,7 @@ Scene::~Scene() {
     ui_.reset();
     cameras_.clear();
     camera_ = nullptr;
+    events_.clear();
     world_.reset();
 }
 
@@ -151,6 +154,14 @@ void Scene::update(double dt) {
     }
     ++updateCount_;
     onUpdate(dt);
+}
+
+void Scene::flush(double dt, Input& input) {
+    if (!entered_ || paused_ || world_ == nullptr) {
+        return;
+    }
+    world_->bindInput(&input);
+    world_->flush(dt, events_);
 }
 
 } /* namespace my */

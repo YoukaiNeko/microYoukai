@@ -1,6 +1,6 @@
 # microYoukai demo
 
-> Version: alpha6.0
+> Version: alpha7.0
 > Status: alpha
 
 This subproject is a normal consumer of the engine. It does **not** compile the
