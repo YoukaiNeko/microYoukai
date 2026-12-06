@@ -6,6 +6,7 @@
 #include "my/game_object.hpp"
 #include "my/ui_node.hpp"
 #include "my/window.hpp"
+#include "my/window_events.hpp"
 
 #include "my_detail.hpp"
 
@@ -410,11 +411,6 @@ bool Dispatcher::route(Event& ev) {
         dispatchKey(ev);
         break;
 
-    case EventType::WindowLeave:
-        updateHover(nullptr, ev);
-        (void)dispatchChain(root_, ev);
-        break;
-
     case EventType::FocusOut:
         pressed_ = nullptr;
         (void)dispatchChain(root_, ev);
@@ -445,11 +441,30 @@ UiDispatcher::UiDispatcher(Window& window)
       picks_(),
       generation_(0u),
       pickRebuilds_(0u),
-      pickReady_(false) {
+      pickReady_(false),
+      windowFocusConnection_(),
+      windowPointerConnection_() {
     uiDispatchers().push_back(this);
+
+    /* 窗口焦点/指针离开是类型化边沿事件；UI 树自身仍用 Event 做像素路由。 */
+    windowFocusConnection_ = window.events().on<WindowFocusEvent>(
+        [this](const WindowFocusEvent& ev) {
+            if (!ev.focused) {
+                clearPointer();
+                setFocus(nullptr);
+            }
+        });
+    windowPointerConnection_ = window.events().on<WindowPointerEvent>(
+        [this](const WindowPointerEvent& ev) {
+            if (!ev.entered) {
+                clearHover();
+            }
+        });
 }
 
 UiDispatcher::~UiDispatcher() {
+    windowFocusConnection_.disconnect();
+    windowPointerConnection_.disconnect();
     for (std::size_t i = 0; i < notifiers_.size(); ++i) {
         if (notifiers_[i]) {
             notifiers_[i]->detach = nullptr;
@@ -778,11 +793,6 @@ bool UiDispatcher::route(Event& ev) {
     case EventType::GamepadButtonUp:
     case EventType::GamepadAxis:
         dispatchKey(ev);
-        break;
-
-    case EventType::WindowLeave:
-        updateHover(nullptr, ev);
-        (void)dispatchChain(root_, ev);
         break;
 
     case EventType::FocusOut:

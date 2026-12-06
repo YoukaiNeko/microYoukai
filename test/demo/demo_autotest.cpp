@@ -65,6 +65,9 @@ void pressEscape(DemoApp& app) {
     ev.key = SDLK_ESCAPE;
     ev.pressed = 1;
     (void)app.window->uiDispatcher().dispatchNow(ev);
+    /* ESC 是 Input 动作，不再由 Window 的 KeyDown 监听器直接处理；
+     * 派发后让场景 onUpdate 轮询到 pressed("pause")。 */
+    app.update(0.016);
 }
 
 struct ProbeEvent {
@@ -637,6 +640,164 @@ int run_autotest() {
         check(static_cast<int>(app.frameCount) >= before + 3,
               "frame counter advances");
     }
+
+    {
+        int resizes = 0;
+        int width = 0;
+        int height = 0;
+        my::Connection resize = app.window->events().on<my::WindowResizeEvent>(
+            [&](const my::WindowResizeEvent& ev) {
+                ++resizes;
+                width = ev.width;
+                height = ev.height;
+            });
+        SDL_Event event;
+        SDL_zero(event);
+        event.type = SDL_WINDOWEVENT;
+        event.window.event = SDL_WINDOWEVENT_RESIZED;
+        event.window.data1 = DEMO_WINDOW_W;
+        event.window.data2 = DEMO_WINDOW_H;
+        check(SDL_PushEvent(&event) == 1, "SDL accepts a synthetic resize");
+        app.window->pump();
+        check(resizes == 1 && width == DEMO_WINDOW_W &&
+                  height == DEMO_WINDOW_H,
+              "window resize emits WindowResizeEvent");
+        resize.disconnect();
+    }
+
+    {
+        SDL_Event down;
+        SDL_zero(down);
+        down.type = SDL_KEYDOWN;
+        down.key.state = SDL_PRESSED;
+        down.key.keysym.sym = SDLK_d;
+        down.key.keysym.scancode = SDL_SCANCODE_D;
+        check(SDL_PushEvent(&down) == 1, "SDL accepts a focus probe key");
+        app.window->pump();
+        check(app.input->down("move_x"), "focus probe key reaches input");
+
+        int focusEvents = 0;
+        bool focused = true;
+        my::Connection focus = app.window->events().on<my::WindowFocusEvent>(
+            [&](const my::WindowFocusEvent& ev) {
+                ++focusEvents;
+                focused = ev.focused;
+            });
+
+        SDL_Event lost;
+        SDL_zero(lost);
+        lost.type = SDL_WINDOWEVENT;
+        lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+        check(SDL_PushEvent(&lost) == 1, "SDL accepts focus lost");
+        app.window->pump();
+        check(focusEvents == 1 && !focused,
+              "window focus loss emits WindowFocusEvent");
+        check(!app.window->focused(), "window focus state is polled");
+        check(!app.input->down("move_x"),
+              "window focus loss clears input state");
+
+        SDL_Event gained;
+        SDL_zero(gained);
+        gained.type = SDL_WINDOWEVENT;
+        gained.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+        check(SDL_PushEvent(&gained) == 1, "SDL accepts focus gained");
+        app.window->pump();
+        check(app.window->focused(), "window focus restore is polled");
+        focus.disconnect();
+    }
+
+    {
+        int pointerEvents = 0;
+        bool entered = false;
+        my::Connection pointer = app.window->events().on<my::WindowPointerEvent>(
+            [&](const my::WindowPointerEvent& ev) {
+                ++pointerEvents;
+                entered = ev.entered;
+            });
+
+        SDL_Event enter;
+        SDL_zero(enter);
+        enter.type = SDL_WINDOWEVENT;
+        enter.window.event = SDL_WINDOWEVENT_ENTER;
+        check(SDL_PushEvent(&enter) == 1, "SDL accepts pointer enter");
+        app.window->pump();
+        check(pointerEvents == 1 && entered,
+              "window pointer enter emits WindowPointerEvent");
+        check(app.window->pointerInside(), "pointer enter state is polled");
+
+        SDL_Event leave;
+        SDL_zero(leave);
+        leave.type = SDL_WINDOWEVENT;
+        leave.window.event = SDL_WINDOWEVENT_LEAVE;
+        check(SDL_PushEvent(&leave) == 1, "SDL accepts pointer leave");
+        app.window->pump();
+        check(pointerEvents == 2 && !entered,
+              "window pointer leave emits WindowPointerEvent");
+        check(!app.window->pointerInside(), "pointer leave state is polled");
+        pointer.disconnect();
+    }
+
+    {
+        int closeEvents = 0;
+        bool accepted = false;
+        my::Connection close = app.window->events().on<my::WindowCloseEvent>(
+            [&](const my::WindowCloseEvent& ev) {
+                ++closeEvents;
+                accepted = ev.accepted != nullptr && *ev.accepted;
+            });
+        app.window->requestClose();
+        check(closeEvents == 1, "requestClose emits WindowCloseEvent");
+        check(accepted, "close is accepted by default");
+        check(app.window->shouldClose(), "close event closes by default");
+
+        app.window->cancelClose();
+        check(!app.window->shouldClose(), "cancelClose clears the request");
+        close.disconnect();
+    }
+
+    {
+        int closeEvents = 0;
+        my::Connection close = app.window->events().on<my::WindowCloseEvent>(
+            [&](const my::WindowCloseEvent& ev) {
+                ++closeEvents;
+                if (ev.accepted != nullptr) {
+                    *ev.accepted = false;
+                }
+            });
+        app.window->requestClose();
+        check(closeEvents == 1, "veto handler receives the close event");
+        check(!app.window->shouldClose(),
+              "close handler can veto the request");
+        close.disconnect();
+    }
+
+    {
+        int closeEvents = 0;
+        my::Connection close = app.window->events().on<my::WindowCloseEvent>(
+            [&](const my::WindowCloseEvent&) { ++closeEvents; });
+
+        SDL_Event quit;
+        SDL_zero(quit);
+        quit.type = SDL_QUIT;
+        check(SDL_PushEvent(&quit) == 1, "SDL accepts a synthetic quit");
+        app.window->pump();
+        check(closeEvents == 1, "SDL_QUIT becomes a WindowCloseEvent");
+        check(app.window->shouldClose(), "SDL_QUIT closes by default");
+
+        app.window->cancelClose();
+        SDL_Event windowClose;
+        SDL_zero(windowClose);
+        windowClose.type = SDL_WINDOWEVENT;
+        windowClose.window.event = SDL_WINDOWEVENT_CLOSE;
+        check(SDL_PushEvent(&windowClose) == 1,
+              "SDL accepts a synthetic window close");
+        app.window->pump();
+        check(closeEvents == 2,
+              "titlebar X and Alt+F4 share the same close event");
+        check(app.window->shouldClose(), "titlebar close closes by default");
+        close.disconnect();
+    }
+
     app.quit();
     check(app.shouldClose(), "quit requests close");
 

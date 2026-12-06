@@ -6,6 +6,7 @@
 #include "my/dispatcher.hpp"
 #include "my/renderer.hpp"
 #include "my/window.hpp"
+#include "my/window_events.hpp"
 
 #include "my_detail.hpp"
 
@@ -57,17 +58,20 @@ CameraView::CameraView(Ui& ui, Camera& camera, World* world,
       worldInput_(nullptr),
       eventFn_(),
       fullscreen_(false),
-      windowConnection_() {
+      focusConnection_(),
+      pointerConnection_() {
     setRect(x, y, w, h);
     setAlpha(0.0);
     setPickable(true);
     setZ(kCameraViewZ);
 
-    windowConnection_ = ui.window().listen(
-        eventMask(EventType::FocusOut) | eventMask(EventType::WindowLeave),
-        -500, [this](Event& ev) {
-            handleWindowEvent(ev);
-            return false;
+    focusConnection_ = ui.window().events().on<WindowFocusEvent>(
+        [this](const WindowFocusEvent& ev) {
+            handleWindowFocus(ev.focused);
+        });
+    pointerConnection_ = ui.window().events().on<WindowPointerEvent>(
+        [this](const WindowPointerEvent& ev) {
+            handleWindowPointer(ev.entered);
         });
     layout();
 }
@@ -79,7 +83,8 @@ CameraView::CameraView(Ui& ui, Camera& camera, World* world, bool fullscreen)
 }
 
 CameraView::~CameraView() {
-    windowConnection_.disconnect();
+    focusConnection_.disconnect();
+    pointerConnection_.disconnect();
 }
 
 void CameraView::setCamera(Camera& camera) {
@@ -138,11 +143,13 @@ void CameraView::pixelRect(double* px, double* py, double* pw, double* ph) {
     if (ph) *ph = this->ph();
 }
 
-void CameraView::handleWindowEvent(Event& ev) {
-    if (ev.type != EventType::FocusOut &&
-        ev.type != EventType::WindowLeave) {
+void CameraView::handleWindowFocus(bool focused) {
+    if (focused) {
         return;
     }
+    Event ev;
+    ev.window = &ui().window();
+    ev.type = EventType::FocusOut;
     if (eventFn_) {
         Event copy = ev;
         copy.flags = 0u;
@@ -150,9 +157,24 @@ void CameraView::handleWindowEvent(Event& ev) {
         (void)eventFn_(*this, copy);
     } else if (worldInput_ != nullptr) {
         worldInput_->clearPointer();
-        if (ev.type == EventType::FocusOut) {
-            worldInput_->setFocus(nullptr);
-        }
+        worldInput_->setFocus(nullptr);
+    }
+}
+
+void CameraView::handleWindowPointer(bool entered) {
+    if (entered) {
+        return;
+    }
+    Event ev;
+    ev.window = &ui().window();
+    ev.type = EventType::MouseLeave;
+    if (eventFn_) {
+        Event copy = ev;
+        copy.flags = 0u;
+        copy.target = nullptr;
+        (void)eventFn_(*this, copy);
+    } else if (worldInput_ != nullptr) {
+        worldInput_->clearPointer();
     }
 }
 

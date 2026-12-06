@@ -13,12 +13,14 @@ namespace my {
 class EventTarget;
 class Window;
 
+/* 树形事件只承载“有目标位置”的原始输入与控件焦点：
+ * 键盘/文本/鼠标/手柄按钮与轴，以及 UiDispatcher/Dispatcher 为目标合成的
+ * FocusIn/FocusOut、MouseEnter/MouseLeave。
+ *
+ * 窗口生命周期（关闭、缩放、焦点、指针进出、手柄插拔）不在这里，
+ * 而是用 my/window_events.hpp 的类型化事件走 Window::events()。 */
 enum class EventType : int {
     None = 0,
-    Quit,
-    Resize,
-    FocusIn,
-    FocusOut,
     KeyDown,
     KeyUp,
     Text,
@@ -28,10 +30,8 @@ enum class EventType : int {
     MouseEnter,
     MouseLeave,
     Wheel,
-    WindowEnter,
-    WindowLeave,
-    GamepadAdded,
-    GamepadRemoved,
+    FocusIn,
+    FocusOut,
     GamepadButtonDown,
     GamepadButtonUp,
     GamepadAxis,

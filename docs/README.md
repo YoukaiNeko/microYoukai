@@ -48,7 +48,7 @@ my::versionNumber()
 1. [game.md](game.md)：应用如何组装运行时；
 2. [scene.md](scene.md)：场景上下文与 stage；
 3. [event_target.md](event_target.md)：事件目标与所有权；
-4. [events.md](events.md)：两套派发器如何协作；
+4. [events.md](events.md)：窗口生命周期事件、两套派发器与输入；
 5. [camera.md](camera.md)：camera view 的像素/世界换算；
 6. [migration.md](migration.md)：从 alpha5.0 迁移；
 7. [testing.md](testing.md)：构建与验收命令。

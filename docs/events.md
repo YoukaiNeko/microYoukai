@@ -4,33 +4,88 @@
 
 alpha7.0 把“边沿事件”和“电平状态”分开：
 
-- **事件**：W 按下/松开、受到伤害、敌人被击败；用 `EventBus` 或树形 `Event` 订阅。
-- **状态**：W 持续按住、摇杆方向、HP、速度；在 `onFlush` 里轮询。
+- **事件**：关闭窗口、窗口缩放、W 按下/松开、受到伤害、敌人被击败；
+- **状态**：窗口是否有焦点、W 是否持续按住、HP、速度；在 `onFlush` 或
+  每帧查询函数里轮询。
 
 ```text
 外部设备
-  → Input 状态 + ActionEvent（边沿）
-  → World::flush → GameObject::onFlush(dt, EventBus&)（轮询状态）
-  → EventBus（玩法边沿事件）
+  → Window::pump()
+      ├── 窗口生命周期（关闭/缩放/焦点/指针进出/手柄插拔）
+      │     └── Window::events()  类型化 EventBus
+      ├── 原始输入
+      │     ├── Input 状态 + ActionEvent（边沿）
+      │     └── UI/世界树形 Event（指针/键盘/文本/手柄按钮）
+      └── Scene::flush(dt, input)
+            └── GameObject::onFlush(dt, EventBus&)  轮询状态
 ```
 
-输入/UI 仍使用树形派发器：
+窗口生命周期事件在处理完本帧原始输入之后发出，因此“失去焦点/离开窗口”
+一定会在同帧的鼠标、键盘事件之后清空状态。
 
-alpha7.0 保留两套派发器，但接口改为 C++ 类与 RAII 连接：
+## 1. 窗口生命周期事件
 
-```text
-Window::pump()
-  └── UiDispatcher                像素 UI 树（UiNode）
-        ├── HUD / 菜单 / 按钮 / 滑块
-        └── CameraView            （像素 -> 世界坐标）
-              └── Scene::dispatch()
-                    └── Stage      （栈顶 -> 栈底，modal 停止）
-                          └── Dispatcher  世界树（GameObject）
-```
-
-## 1. Event
+点击标题栏 “X” 与键盘 Alt+F4 在 Windows 上都会变成 WM_CLOSE，SDL 再把它
+归一化为 `SDL_QUIT` / `SDL_WINDOWEVENT_CLOSE`。引擎只发出一个
+`my::WindowCloseEvent`，订阅者不需要区分来源。
 
 ```cpp
+my::Connection close = window->events().on<my::WindowCloseEvent>(
+    [](const my::WindowCloseEvent& e) {
+        if (!saveGame()) {
+            /* 取消关闭；accepted 只在回调期间有效 */
+            *e.accepted = false;
+        }
+    });
+```
+
+默认 `accepted == true`，所以收到关闭事件后 `window->shouldClose()` 变为
+`true`，主循环自然退出；不需要额外写“退出”监听器。`Window::requestClose()`
+也走同一条路径（例如菜单里的 Quit 按钮），`cancelClose()` 可以清掉状态。
+
+| 事件 | 负载 | 当前状态查询 |
+|---|---|---|
+| `WindowCloseEvent` | `window`, `accepted` | `shouldClose()` |
+| `WindowResizeEvent` | `width`, `height`, `viewWidth`, `viewHeight` | `pixelWidth()`, `pixelHeight()`, `viewWidth()`, `viewHeight()` |
+| `WindowFocusEvent` | `focused` | `focused()` |
+| `WindowPointerEvent` | `entered` | `pointerInside()` |
+| `GamepadConnectionEvent` | `slot`, `connected`, `name` | `gamepadCount()`, `gamepadName()` |
+
+```cpp
+window->events().on<my::WindowResizeEvent>(
+    [](const my::WindowResizeEvent& e) { relayout(e.width, e.height); });
+
+window->events().on<my::WindowFocusEvent>(
+    [](const my::WindowFocusEvent& e) {
+        if (!e.focused) { pauseGame(); }
+    });
+
+window->events().on<my::GamepadConnectionEvent>(
+    [](const my::GamepadConnectionEvent& e) {
+        if (e.connected) { useSlot(e.slot, e.name); }
+    });
+```
+
+失去焦点时 `Input` 会自动清空键盘/鼠标/手柄状态，鼠标离开窗口时只清鼠标
+状态。用户不需要再订阅这些事件做清理。
+
+窗口不再默认把 ESC 当成关闭键。ESC 和其他按键一样，应该注册成
+`Input` 动作，由场景决定是暂停、返回菜单还是退出。
+
+## 2. 树形 Event
+
+树形 `Event` 只承载“有目标位置”的原始输入和控件焦点：
+
+```cpp
+enum class EventType {
+    None = 0,
+    KeyDown, KeyUp, Text,
+    MouseMove, MouseDown, MouseUp, MouseEnter, MouseLeave, Wheel,
+    FocusIn, FocusOut,
+    GamepadButtonDown, GamepadButtonUp, GamepadAxis,
+    Count
+};
+
 struct Event {
     EventType type;
     unsigned int flags;   // EventHandled / EventClicked / EventHasPixel
@@ -48,9 +103,12 @@ struct Event {
 };
 ```
 
+`FocusIn` / `FocusOut`、`MouseEnter` / `MouseLeave` 是派发器为目标合成的
+控件焦点事件；窗口自己的焦点/指针进出使用上一节的类型化事件。
+
 事件在单帧内按值传递；`Event` 不拥有任何对象。
 
-## 2. 监听器
+## 3. 监听器
 
 ```cpp
 my::Connection onDown = player.listen(
@@ -64,7 +122,7 @@ my::Connection onDown = player.listen(
 - 回调返回 `true` 时设置 `EventHandled` 并停止后续监听器；
 - `Connection` 析构即取消订阅。
 
-## 3. 世界派发器
+## 4. 世界派发器
 
 ```cpp
 Dispatcher(Window& window);
@@ -82,7 +140,7 @@ GameObject* pick(double wx, double wy);
 - 冒泡：从父链回到根；
 - `MouseEnter/Leave`、`FocusIn/Out` 由派发器合成。
 
-## 4. UI 派发器
+## 5. UI 派发器
 
 ```cpp
 UiDispatcher(Window& window);
@@ -94,9 +152,10 @@ UiNode* pick(double px, double py);
 - 使用绝对像素矩形与 `worldZ`；
 - 先调用通知链（输入映射），再调用窗口捕获监听器；
 - 路由 UI 树，最后调用窗口冒泡监听器；
-- 窗口的 ESC/关闭监听器属于冒泡阶段。
+- 构造时订阅 `WindowFocusEvent` / `WindowPointerEvent`，窗口失焦或鼠标离开
+  时清理 UI 焦点/悬停；关闭、缩放、手柄插拔不经过 UI 树。
 
-## 5. CameraView 桥
+## 6. CameraView 桥
 
 `CameraView` 是 UI 控件，也是世界事件入口：
 
@@ -108,19 +167,20 @@ void setEventFn(CameraViewEventFn fn);
 
 处理流程：
 
-1. UI 派发器命中 camera view；
+1. UI 派发器命中 camera view 或窗口焦点/指针事件到达；
 2. view 把 `px/py` 换算成 `wx/wy`；
 3. 调用 `eventFn`，或把事件交给 `worldInput`；
 4. 场景示例中 `eventFn` 调用应用层 `dispatchWorldEvent()`；
 5. 应用从栈顶向下派发，遇到 modal 停止。
 
-## 6. 输入映射
+## 7. 输入映射
 
-`Input` 挂在窗口 UI 派发器的通知链上：
+`Input` 挂在窗口 UI 派发器的通知链上，同时订阅窗口焦点/指针/手柄插拔：
 
 ```cpp
 my::Input input;
-my::Connection node = input.attach(window->uiDispatcher());
+my::Connection node = input.attach(*window);
+
 input.bindKey("move_left", SDLK_a);
 input.bindKey("move_left", SDLK_LEFT);
 input.bindKey("move_right", SDLK_d);
@@ -130,6 +190,7 @@ input.bindKey("move_up", SDLK_UP);
 input.bindKey("move_down", SDLK_s);
 input.bindKey("move_down", SDLK_DOWN);
 input.bindKey("jump", SDLK_SPACE);
+input.bindKey("pause", SDLK_ESCAPE);
 
 input.beginFrame();
 my::Vec2 dir = input.getVector(
@@ -155,9 +216,9 @@ input.setEventBus(&scene.events());
 窗口默认关闭 SDL 文本输入，避免中文输入法吞掉 WASD。需要文字输入时调用
 `window->setTextInputEnabled(true)`。
 
-## 7. 类型化 EventBus
+## 8. 类型化 EventBus
 
-树形 `Event` 负责输入/UI/窗口；玩法边沿事件使用 `EventBus`：
+窗口生命周期、输入动作和玩法边沿事件都使用 `EventBus`：
 
 ```cpp
 struct Defeated {
@@ -174,10 +235,10 @@ scene.events().emit(Defeated{enemy, 100});
 - 不占用 `EventType` 的 32 位；
 - 回调中增删订阅安全（emit 使用快照）；
 - `Connection` 析构或 `EventBus::clear()` 自动取消；
-- `Scene` 自带一个 `EventBus`，跨场景事件可由应用持有；
+- `Window` 和 `Scene` 各自带一个 `EventBus`；
 - `emit` 立即派发；不要在回调中销毁正在 `onFlush` 的对象，销毁应延迟到帧末。
 
-## 8. 状态轮询
+## 9. 状态轮询
 
 状态就是实例自己的字段，不需要额外容器：
 
@@ -214,8 +275,9 @@ class Controller : public my::GameObject {
 `GameObject` 会收到一次 `onFlush`。不要在 `onFlush` 中直接增删世界树节点，
 需要销毁时延迟到帧末（`Stage::apply` / 命令队列）。
 
-## 9. 线程与生命周期
+## 10. 线程与生命周期
 
 - 全部派发与输入都在主线程；
 - 监听器回调中不要销毁事件目标；需要延迟销毁时使用场景栈 `apply()`；
-- `Connection` 可以比对象活得久，但回调不能比对象活得久。
+- `Connection` 可以比对象活得久，但回调不能比对象活得久；
+- `WindowCloseEvent::accepted` 只在 `emit` 期间有效，不要保存指针。

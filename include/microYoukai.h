@@ -27,6 +27,7 @@
 #include "my/camera.hpp"
 #include "my/camera_view.hpp"
 #include "my/dispatcher.hpp"
+#include "my/window_events.hpp"
 #include "my/window.hpp"
 #include "my/renderer.hpp"
 #include "my/scene.hpp"

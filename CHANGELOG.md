@@ -15,13 +15,30 @@
 - `Input::axis` 支持按钮动作；
 - `Vec2` 值类型；
 - 实例状态直接使用 C++ 字段，引擎不复制状态存储；
-- 143 项 `--autotest` 检查。
+- `my/window_events.hpp`：`WindowCloseEvent`、`WindowResizeEvent`、
+  `WindowFocusEvent`、`WindowPointerEvent`、`GamepadConnectionEvent`；
+- `Window::events()`：窗口生命周期边沿事件总线；标题栏 X 与 Alt+F4 统一为
+  一个 `WindowCloseEvent`，默认接受并关闭，`*accepted = false` 可取消；
+- `Window::focused()` / `pointerInside()` / `cancelClose()`；
+- `Input::attach(Window&)` / `Input::detach()`：同时订阅窗口焦点、指针离开
+  与手柄断开事件；
+- `171` 项 `--autotest` 检查。
 
 ### Changed
 
 - 每帧顺序明确为 `Scene::update` → `Scene::flush` → `Scene::updateCameras`；
+- 窗口关闭/缩放/焦点/指针进出/手柄插拔不再走树形 `EventType`，改为
+  `Window::events()` 的类型化事件；原始键鼠/文本仍走树形派发；
+- 窗口生命周期事件在本帧原始输入之后发出，保证失焦/离开窗口时状态清理
+  顺序正确；
+- 窗口不再默认把 ESC 当作关闭键；ESC 由使用者注册成 `Input` 动作；
 - `GameObject::onFlush` 默认转调旧的 `onUpdate`，保持兼容；
 - 版本号更新为 `alpha7.0`（`0x00070000`）。
+
+### Removed
+
+- `EventType::Quit`、`Resize`、`WindowEnter`、`WindowLeave`、
+  `GamepadAdded`、`GamepadRemoved`；窗口生命周期改用类型化事件。
 
 ### Fixed
 

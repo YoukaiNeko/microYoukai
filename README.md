@@ -78,6 +78,9 @@ my::Stage
 - **世界对象**：`my::GameObject`，米制坐标、锚点、旋转/缩放、世界矩阵、命中测试；
 - **像素 UI**：`my::UiNode`，绝对像素矩形、像素 z、纹理/颜色/UV；
 - **窗口**：`my::Window::create()`，拥有 SDL 窗口、GL 上下文、UI 根与输入泵；
+- **窗口生命周期**：`my::Window::events()` 用类型化事件描述关闭/缩放/焦点/
+  指针进出/手柄插拔；标题栏 X 与 Alt+F4 是同一个 `WindowCloseEvent`，默认
+  接受并让主循环退出；
 - **事件**：`my::Dispatcher`（世界）与 `my::UiDispatcher`（UI）分离，
   `my::CameraView` 把像素事件换算成世界事件；
 - **渲染**：`my::Renderer` 负责 world pass 与 UI pass，按 `worldZ` 稳定排序；
@@ -100,6 +103,7 @@ my::Stage
 | [`my/ui.hpp`](include/my/ui.hpp) | `Ui`、`UiWidget`、`UiPanel` |
 | [`my/ui_widgets.hpp`](include/my/ui_widgets.hpp) | `UiLabel`、`UiButton`、`UiSlider` |
 | [`my/window.hpp`](include/my/window.hpp) | `Window` |
+| [`my/window_events.hpp`](include/my/window_events.hpp) | `WindowCloseEvent`、`WindowResizeEvent`、`WindowFocusEvent`、`WindowPointerEvent`、`GamepadConnectionEvent` |
 | [`my/renderer.hpp`](include/my/renderer.hpp) | `Renderer` |
 | [`my/scene.hpp`](include/my/scene.hpp) | `Scene`、`SceneMode` |
 | [`my/stage.hpp`](include/my/stage.hpp) | `Stage` |
@@ -152,7 +156,7 @@ int main() {
     stage.apply();
 
     my::Input input;
-    my::Connection inputNode = input.attach(window->uiDispatcher());
+    my::Connection inputNode = input.attach(*window);
 
     while (!window->shouldClose()) {
         input.beginFrame();
@@ -334,9 +338,9 @@ win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
 ## 本次 alpha7.0 验证
 
 - 干净构建：Debug / Release 无 warning / error；
-- `--autotest`：143 checks，0 failures（Debug 与 Release）；
+- `--autotest`：171 checks，0 failures（Debug 与 Release）；
 - `--selftest`：PASS，0 fail / 0 warn；
-- 24 个公共头文件独立编译通过；
+- 25 个公共头文件独立编译通过；
 - demo 菜单、世界 HUD、modal 暂停层与 additive 调试层截图检查通过；
 - PE 子系统 5.1，未依赖 libstdc++ / libgcc DLL。
 

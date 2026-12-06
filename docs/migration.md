@@ -38,7 +38,7 @@ alpha6.0 是破坏性 API 变更：公共头文件不再提供 `my_*` C 函数�
 | `my_scene_new()` + `my_scene_destroy()` | `std::make_unique<Scene>(...)`，交给 `Stage` |
 | `my_stage_replace(stage, scene)` | `stage.replace(std::move(scene))` |
 | `my_object_listen()` + `my_object_unlisten()` | `Connection c = obj.listen(...)`，析构自动摘除 |
-| `my_input_attach()` + `my_input_detach()` | `Connection c = input.attach(dispatcher)` |
+| `my_input_attach()` + `my_input_detach()` | `Connection c = input.attach(window)` |
 | `my_texture_get/put` | `std::shared_ptr<Texture>` |
 | `my_font_get/put` | `std::shared_ptr<Font>` |
 | `my_sound_get/put` | `std::shared_ptr<Sound>` |

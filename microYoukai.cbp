@@ -87,6 +87,7 @@
 		<Unit filename="include/my/camera.hpp" />
 		<Unit filename="include/my/camera_view.hpp" />
 		<Unit filename="include/my/dispatcher.hpp" />
+		<Unit filename="include/my/window_events.hpp" />
 		<Unit filename="include/my/window.hpp" />
 		<Unit filename="include/my/renderer.hpp" />
 		<Unit filename="include/my/scene.hpp" />

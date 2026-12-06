@@ -83,6 +83,10 @@ public:
             app_.menuOrbs[i]->setRotation(app_.menuTime * 38.0 +
                                           90.0 * static_cast<double>(i));
         }
+        if (app_.input->pressed("pause")) {
+            app_.quit();
+            return;
+        }
         if (app_.input->pressed("confirm")) {
             app_.startGame();
         }
@@ -582,7 +586,7 @@ private:
  * ========================================================================== */
 DemoApp::DemoApp()
     : window(), renderer(), audio(), input(), inputConnection(), stage(),
-      font(), fontBig(), resizeConnection(), escapeConnection(), click(),
+      font(), fontBig(), resizeConnection(), click(),
       menuScene(nullptr), playScene(nullptr), pauseScene(nullptr),
       debugScene(nullptr), menuUi(nullptr), hudUi(nullptr), pauseUi(nullptr),
       menuBackdrop(nullptr), pauseBackdrop(nullptr), pauseDialog(nullptr),
@@ -604,7 +608,6 @@ DemoApp::~DemoApp() {
 void DemoApp::destroy() {
     inputConnection.disconnect();
     resizeConnection.disconnect();
-    escapeConnection.disconnect();
     stage.reset();
     click.reset();
     audio.reset();
@@ -670,7 +673,7 @@ bool DemoApp::create() {
         std::printf("[demo] subsystem allocation failed\n");
         return false;
     }
-    inputConnection = input->attach(window->uiDispatcher());
+    inputConnection = input->attach(*window);
     bindInput();
 
     const char* fontPath = demoFindFontPath();
@@ -688,25 +691,8 @@ bool DemoApp::create() {
                     audio->error().c_str());
     }
 
-    resizeConnection = window->listen(
-        my::EventType::Resize, 0, [this](my::Event&) {
-            layoutUi();
-            return false;
-        });
-    escapeConnection = window->listen(
-        my::EventType::KeyDown, 500, [this](my::Event& ev) {
-            if (ev.key != SDLK_ESCAPE) {
-                return false;
-            }
-            if (pauseScene != nullptr) {
-                resumeGame();
-            } else if (playScene != nullptr) {
-                pauseGame();
-            } else {
-                quit();
-            }
-            return true;
-        });
+    resizeConnection = window->events().on<my::WindowResizeEvent>(
+        [this](const my::WindowResizeEvent&) { layoutUi(); });
 
     std::unique_ptr<MenuScene> menu(new MenuScene(*this));
     if (!stage->replace(std::move(menu))) {
@@ -921,7 +907,6 @@ void DemoApp::dispatchWorldEvent(my::Event& ev) {
         return;
     }
     if (ev.type == my::EventType::MouseLeave ||
-        ev.type == my::EventType::WindowLeave ||
         ev.type == my::EventType::FocusOut) {
         for (int i = 0; i < stage->count(); ++i) {
             my::Scene* scene = stage->at(i);
@@ -1147,7 +1132,7 @@ int run_demo(int frames, const char* shotPath, const char* scene) {
     std::printf("--- controls ---\n");
     std::printf("  Enter / Start Game       : enter the world scene\n");
     std::printf("  WASD / arrows / left stick : move\n");
-    std::printf("  ESC / gamepad Start      : pause modal\n");
+    std::printf("  ESC / gamepad Start      : pause/resume or quit from menu\n");
     std::printf("  F3                       : toggle additive debug scene\n");
     std::printf("  C / Z                    : camera follow / reset\n");
     std::printf("  +/- / wheel              : camera zoom\n");

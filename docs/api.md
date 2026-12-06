@@ -160,6 +160,12 @@ static std::unique_ptr<Window> create(const std::string& title,
 int pump();
 bool shouldClose() const;
 void requestClose();
+void cancelClose();
+
+EventBus& events();
+bool focused() const;
+bool pointerInside() const;
+
 bool makeCurrent();
 void present();
 bool setFullscreen(bool on);
@@ -179,6 +185,22 @@ UiDispatcher& uiDispatcher() const;
 
 窗口私有持有 `Ui` 根；场景 UI 层在 `Scene::enter()` 时 attach，在
 `leave()` 时 detach。窗口不拥有世界或场景。
+
+窗口生命周期用类型化事件（`my/window_events.hpp`）：
+
+```cpp
+struct WindowCloseEvent        { Window* window; bool* accepted; };
+struct WindowResizeEvent       { Window* window; int width, height;
+                                 double viewWidth, viewHeight; };
+struct WindowFocusEvent        { Window* window; bool focused; };
+struct WindowPointerEvent      { Window* window; bool entered; };
+struct GamepadConnectionEvent  { Window* window; int slot; bool connected;
+                                 std::string name; };
+```
+
+点击标题栏 “X” 和 Alt+F4 都归一化为一个 `WindowCloseEvent`；默认
+`accepted == true`，收到后 `shouldClose()` 变为 `true`。订阅者可以在回调里
+把 `*accepted` 设为 `false` 取消关闭。`requestClose()` 也发出同一个事件。
 
 窗口默认关闭 SDL 文本输入，避免中文输入法截获 WASD 等游戏按键；
 需要输入文字的控件显式调用 `setTextInputEnabled(true)`，失去焦点时关闭。
@@ -386,15 +408,15 @@ virtual void onFlush(double dt, EventBus& events);
 
 输入通过每个节点的 `input()` 访问；实例状态通过对象字段读取。
 
-`Event`（输入/UI）与 `EventBus`（玩法）分离：
+`Event`（有目标的输入/UI 路由）与 `EventBus`（窗口生命周期/玩法）分离。
+窗口关闭、缩放、焦点、指针进出、手柄插拔使用 `Window::events()` 的
+类型化事件，不在下面的 `EventType` 中：
 
 ```cpp
-enum class EventType { None, Quit, Resize, FocusIn, FocusOut, KeyDown,
-                       KeyUp, Text, MouseMove, MouseDown, MouseUp,
-                       MouseEnter, MouseLeave, Wheel, WindowEnter,
-                       WindowLeave, GamepadAdded, GamepadRemoved,
-                       GamepadButtonDown, GamepadButtonUp, GamepadAxis,
-                       Count };
+enum class EventType { None, KeyDown, KeyUp, Text, MouseMove, MouseDown,
+                       MouseUp, MouseEnter, MouseLeave, Wheel, FocusIn,
+                       FocusOut, GamepadButtonDown, GamepadButtonUp,
+                       GamepadAxis, Count };
 
 struct Event {
     EventType type;
@@ -454,7 +476,7 @@ input.bindKey("move_up", SDLK_UP);
 input.bindKey("move_down", SDLK_s);
 input.bindKey("move_down", SDLK_DOWN);
 input.bindKey("jump", SDLK_SPACE);
-Connection node = input.attach(window.uiDispatcher());
+Connection node = input.attach(window);   // 原始输入 + 窗口焦点/指针事件
 input.setEventBus(&scene.events());
 
 input.beginFrame();
@@ -468,6 +490,8 @@ int channel = audio->play(click, 0, 0.35f);
 audio->update();
 ```
 
+- `attach(Window&)` 同时订阅窗口焦点、指针离开和手柄断开事件；失焦时清空
+  持续输入状态，`detach()` 摘除这些订阅；
 - `Sound` / `Music` 是 `shared_ptr`；播放期间 `Audio` 额外持有引用；
 - 设备不可用时 `Audio::create()` 仍返回对象，`available() == false`；
 - `Texture::load()` / `Texture::fromSurface()` 返回 `shared_ptr<Texture>`；

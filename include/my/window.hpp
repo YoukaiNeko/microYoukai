@@ -6,7 +6,9 @@
 #ifndef MICRO_YOUKAI_MY_WINDOW_HPP
 #define MICRO_YOUKAI_MY_WINDOW_HPP
 
+#include "my/event_bus.hpp"
 #include "my/event_target.hpp"
+#include "my/window_events.hpp"
 
 #include <memory>
 #include <string>
@@ -26,8 +28,20 @@ public:
     Window& operator=(const Window&) = delete;
 
     int pump();
+
+    /* 关闭请求是一个边沿事件：SDL_QUIT 与 WINDOWEVENT_CLOSE（标题栏 X、
+     * Alt+F4）都归一化为同一个 WindowCloseEvent。默认 accepted == true，
+     * 因此收到事件后 shouldClose() 变为 true；订阅者可以把它设为 false
+     * 来取消关闭（例如先弹出保存对话框）。 */
     bool shouldClose() const { return closeRequested_; }
-    void requestClose() { closeRequested_ = true; }
+    void requestClose();
+    void cancelClose() { closeRequested_ = false; }
+
+    /* 窗口生命周期边沿事件；当前状态用 focused()/pointerInside() 轮询。 */
+    EventBus& events() { return events_; }
+    const EventBus& events() const { return events_; }
+    bool focused() const { return focused_; }
+    bool pointerInside() const { return pointerInside_; }
 
     bool makeCurrent();
     void present();
@@ -75,14 +89,16 @@ private:
     double viewWidth_;
     bool fullscreen_;
     bool closeRequested_;
+    bool focused_;
+    bool pointerInside_;
     int msaaSamples_;
     bool vsync_;
     int gamepadCount_;
 
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<Ui> uiRoot_;
+    EventBus events_;
     std::unique_ptr<UiDispatcher> uiDispatcher_;
-    Connection defaultConnection_;
 };
 
 } /* namespace my */

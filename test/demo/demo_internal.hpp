@@ -23,7 +23,6 @@ struct DemoApp {
     std::shared_ptr<my::Font> font;
     std::shared_ptr<my::Font> fontBig;
     my::Connection resizeConnection;
-    my::Connection escapeConnection;
     std::shared_ptr<my::Sound> click;
 
     my::Scene* menuScene;

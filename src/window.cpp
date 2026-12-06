@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace my {
 
@@ -48,6 +49,14 @@ bool textContainsCI(const char* text, const char* needle) {
     return false;
 }
 #endif
+
+std::string controllerName(SDL_GameController* pad) {
+    if (pad == nullptr) {
+        return std::string();
+    }
+    const char* name = SDL_GameControllerName(pad);
+    return name != nullptr ? std::string(name) : std::string();
+}
 
 void addXboxFallbackMapping(int deviceIndex) {
 #ifdef _WIN32
@@ -93,11 +102,14 @@ Window::Window(std::string title, int pixelWidth, int pixelHeight)
       viewWidth_(12.8),
       fullscreen_(false),
       closeRequested_(false),
+      focused_(true),
+      pointerInside_(false),
       msaaSamples_(0),
       vsync_(false),
       gamepadCount_(0),
       impl_(new Impl()),
       uiRoot_(),
+      events_(),
       uiDispatcher_() {}
 
 Window::~Window() {
@@ -190,17 +202,6 @@ bool Window::initialize() {
     uiRoot_->setPickable(false);
     uiDispatcher_->setRoot(uiRoot_.get());
 
-    defaultConnection_ = listen(
-        eventMask(EventType::Quit) | eventMask(EventType::KeyDown), -1000,
-        [this](Event& ev) {
-            if (ev.type == EventType::Quit ||
-                (ev.type == EventType::KeyDown && ev.key == SDLK_ESCAPE)) {
-                requestClose();
-                return true;
-            }
-            return false;
-        });
-
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0) {
         impl_->gamepadsReady = true;
         SDL_GameControllerEventState(SDL_ENABLE);
@@ -230,7 +231,8 @@ bool Window::initialize() {
 }
 
 void Window::shutdown() {
-    defaultConnection_.disconnect();
+    /* 先断开生命周期事件的所有订阅，再拆 UI 派发器与 GL 资源。 */
+    events_.clear();
     uiDispatcher_.reset();
     uiRoot_.reset();
 
@@ -269,48 +271,72 @@ void Window::cloneEvent(Event& out, EventType type) const {
     out.gamepad = -1;
 }
 
+void Window::requestClose() {
+    if (closeRequested_) {
+        return;
+    }
+    /* 先置位，避免关闭处理器里再次 requestClose() 造成递归；
+     * 处理器把 accepted 设为 false 时再撤销。 */
+    closeRequested_ = true;
+    bool accepted = true;
+    WindowCloseEvent ev(this, &accepted);
+    events_.emit(ev);
+    if (!accepted) {
+        closeRequested_ = false;
+    }
+}
+
 int Window::pump() {
     SDL_Event e;
     Event ev;
     int count = 0;
 
+    bool close = false;
+    bool resized = false;
+    WindowResizeEvent resizeEvent;
+    bool focusChanged = false;
+    bool focused = focused_;
+    bool pointerChanged = false;
+    bool entered = pointerInside_;
+    std::vector<GamepadConnectionEvent> gamepadEvents;
+
     while (SDL_PollEvent(&e)) {
         ++count;
         switch (e.type) {
         case SDL_QUIT:
-            cloneEvent(ev, EventType::Quit);
-            uiDispatcher_->push(ev);
+            close = true;
             break;
 
         case SDL_WINDOWEVENT:
             switch (e.window.event) {
             case SDL_WINDOWEVENT_CLOSE:
-                cloneEvent(ev, EventType::Quit);
-                uiDispatcher_->push(ev);
+                close = true;
                 break;
             case SDL_WINDOWEVENT_RESIZED:
             case SDL_WINDOWEVENT_SIZE_CHANGED:
-                refreshView(e.window.data1, e.window.data2);
-                cloneEvent(ev, EventType::Resize);
-                ev.px = static_cast<double>(e.window.data1);
-                ev.py = static_cast<double>(e.window.data2);
-                uiDispatcher_->push(ev);
+                if (e.window.data1 > 0 && e.window.data2 > 0) {
+                    refreshView(e.window.data1, e.window.data2);
+                    resized = true;
+                    resizeEvent = WindowResizeEvent(
+                        this, e.window.data1, e.window.data2, viewWidth_,
+                        viewHeight());
+                }
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
-                cloneEvent(ev, EventType::FocusIn);
-                uiDispatcher_->push(ev);
+                focusChanged = true;
+                focused = true;
                 break;
             case SDL_WINDOWEVENT_FOCUS_LOST:
-                cloneEvent(ev, EventType::FocusOut);
-                uiDispatcher_->push(ev);
+                focusChanged = true;
+                focused = false;
                 break;
             case SDL_WINDOWEVENT_ENTER:
-                cloneEvent(ev, EventType::WindowEnter);
-                uiDispatcher_->push(ev);
+                pointerChanged = true;
+                entered = true;
                 break;
             case SDL_WINDOWEVENT_LEAVE:
-                cloneEvent(ev, EventType::WindowLeave);
-                uiDispatcher_->push(ev);
+                pointerChanged = true;
+                entered = false;
                 break;
             default:
                 break;
@@ -326,14 +352,14 @@ int Window::pump() {
             ev.repeat = e.key.repeat;
             ev.mods = static_cast<int>(SDL_GetModState());
             ev.pressed = e.type == SDL_KEYDOWN;
-            uiDispatcher_->push(ev);
+            if (uiDispatcher_) uiDispatcher_->push(ev);
             break;
 
         case SDL_TEXTINPUT:
             cloneEvent(ev, EventType::Text);
             std::strncpy(ev.text, e.text.text, kTextCapacity - 1);
             ev.text[kTextCapacity - 1] = '\0';
-            uiDispatcher_->push(ev);
+            if (uiDispatcher_) uiDispatcher_->push(ev);
             break;
 
         case SDL_MOUSEMOTION:
@@ -342,7 +368,7 @@ int Window::pump() {
             ev.py = static_cast<double>(e.motion.y);
             ev.flags |= EventHasPixel;
             pixelToWorld(e.motion.x, e.motion.y, &ev.wx, &ev.wy);
-            uiDispatcher_->push(ev);
+            if (uiDispatcher_) uiDispatcher_->push(ev);
             break;
 
         case SDL_MOUSEBUTTONDOWN:
@@ -356,7 +382,7 @@ int Window::pump() {
             pixelToWorld(e.button.x, e.button.y, &ev.wx, &ev.wy);
             ev.button = e.button.button;
             ev.pressed = e.type == SDL_MOUSEBUTTONDOWN;
-            uiDispatcher_->push(ev);
+            if (uiDispatcher_) uiDispatcher_->push(ev);
             break;
 
         case SDL_MOUSEWHEEL: {
@@ -370,7 +396,7 @@ int Window::pump() {
             pixelToWorld(mx, my, &ev.wx, &ev.wy);
             ev.wheelX = static_cast<double>(e.wheel.x);
             ev.wheelY = static_cast<double>(e.wheel.y);
-            uiDispatcher_->push(ev);
+            if (uiDispatcher_) uiDispatcher_->push(ev);
             break;
         }
 
@@ -383,9 +409,8 @@ int Window::pump() {
                     if (impl_->gamepads[slot] == nullptr) {
                         impl_->gamepads[slot] = pad;
                         ++gamepadCount_;
-                        cloneEvent(ev, EventType::GamepadAdded);
-                        ev.gamepad = slot;
-                        uiDispatcher_->push(ev);
+                        gamepadEvents.push_back(GamepadConnectionEvent(
+                            this, slot, true, controllerName(pad)));
                         placed = true;
                         break;
                     }
@@ -407,14 +432,14 @@ int Window::pump() {
                 SDL_Joystick* joystick = SDL_GameControllerGetJoystick(pad);
                 if (joystick != nullptr &&
                     SDL_JoystickInstanceID(joystick) == id) {
+                    const std::string name = controllerName(pad);
                     SDL_GameControllerClose(pad);
                     impl_->gamepads[slot] = nullptr;
                     if (gamepadCount_ > 0) {
                         --gamepadCount_;
                     }
-                    cloneEvent(ev, EventType::GamepadRemoved);
-                    ev.gamepad = slot;
-                    uiDispatcher_->push(ev);
+                    gamepadEvents.push_back(GamepadConnectionEvent(
+                        this, slot, false, name));
                     break;
                 }
             }
@@ -440,7 +465,7 @@ int Window::pump() {
                     break;
                 }
             }
-            uiDispatcher_->push(ev);
+            if (uiDispatcher_) uiDispatcher_->push(ev);
             break;
         }
 
@@ -463,7 +488,7 @@ int Window::pump() {
                     break;
                 }
             }
-            uiDispatcher_->push(ev);
+            if (uiDispatcher_) uiDispatcher_->push(ev);
             break;
         }
 
@@ -472,8 +497,28 @@ int Window::pump() {
         }
     }
 
+    /* 先把原始输入按队列派发完，再发窗口生命周期边沿。
+     * 这样“离开窗口/失去焦点”一定在处理完本帧鼠标/按键之后清状态。 */
     if (uiDispatcher_) {
         uiDispatcher_->flush();
+    }
+
+    if (resized) {
+        events_.emit(resizeEvent);
+    }
+    if (focusChanged) {
+        focused_ = focused;
+        events_.emit(WindowFocusEvent(this, focused));
+    }
+    if (pointerChanged) {
+        pointerInside_ = entered;
+        events_.emit(WindowPointerEvent(this, entered));
+    }
+    for (std::size_t i = 0; i < gamepadEvents.size(); ++i) {
+        events_.emit(gamepadEvents[i]);
+    }
+    if (close) {
+        requestClose();
     }
     return count;
 }

@@ -44,7 +44,7 @@ and input attachments are RAII `my::Connection` members.
 ```text
 Enter / Start Game         enter the world scene
 WASD / arrows / left stick move
-ESC / gamepad Start        pause modal
+ESC / gamepad Start        pause/resume, or quit from the menu
 F3                         toggle additive debug scene
 C / Z                      camera follow / reset
 +/- / wheel                camera zoom

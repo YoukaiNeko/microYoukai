@@ -28,7 +28,7 @@ if (!renderer) {
 }
 my::Stage stage(*window);
 my::Input input;
-my::Connection inputNode = input.attach(window->uiDispatcher());
+my::Connection inputNode = input.attach(*window);
 auto audio = my::Audio::create();
 
 stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
@@ -130,7 +130,7 @@ input.bindKeyPair("move_y", SDLK_s, SDLK_w);
 input.bindKey("pause", SDLK_ESCAPE);
 input.bindGamepadAxis("move_x", SDL_CONTROLLER_AXIS_LEFTX, false);
 
-my::Connection node = input.attach(window->uiDispatcher());
+my::Connection node = input.attach(*window);
 ```
 
 每个场景的 `CameraView` 把 UI 指针事件换算成世界坐标，再交给应用层路由：
@@ -184,7 +184,11 @@ scene.createView(*minimap, 10.0, 10.0, 200.0, 150.0);
   使用者注册；`Scene::flush` 把同一个 `Input*` 绑定到每个节点。
 - **边沿事件**：`scene.events().on<T>()` / `emit(T{...})`；输入边沿可用
   `my::ActionEvent`。
-- **树形事件**：`EventTarget::listen(EventType, ...)` 仍用于 UI/指针/窗口。
+- **窗口事件**：`window->events().on<my::WindowCloseEvent>()` 等类型化事件；
+  关闭默认接受（`shouldClose()` 变 true），可在回调里把 `*accepted` 设为
+  false 取消。
+- **树形事件**：`EventTarget::listen(EventType, ...)` 仍用于 UI/指针/键盘等
+  有目标位置的原始输入。
 
 ```cpp
 class Enemy : public my::GameObject {

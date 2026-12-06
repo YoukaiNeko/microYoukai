@@ -168,6 +168,9 @@ private:
     unsigned int generation_;
     unsigned int pickRebuilds_;
     bool pickReady_;
+
+    Connection windowFocusConnection_;
+    Connection windowPointerConnection_;
 };
 
 } /* namespace my */

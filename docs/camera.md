@@ -70,7 +70,8 @@ int draw(Renderer& renderer);
 ```
 
 - `CameraView` 由 `Ui` 树拥有，`Scene` 只保存观察指针；
-- 构造时注册窗口 `FocusOut` / `WindowLeave` 监听器；
+- 构造时订阅 `WindowFocusEvent` / `WindowPointerEvent`，窗口失焦或鼠标离开
+  时把合成的 `FocusOut` / `MouseLeave` 转发给场景世界输入；
 - 指针事件在这里从像素换算成世界坐标；
 - fullscreen view 会随窗口尺寸自动布局。
 

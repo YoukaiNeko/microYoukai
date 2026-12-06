@@ -64,14 +64,16 @@ public:
 private:
     void ensureLayout();
     bool forwardWorld(Event& ev, EventType type, bool mapPointer);
-    void handleWindowEvent(Event& ev);
+    void handleWindowFocus(bool focused);
+    void handleWindowPointer(bool entered);
 
     Camera* camera_;
     World* world_;
     Dispatcher* worldInput_;
     CameraViewEventFn eventFn_;
     bool fullscreen_;
-    Connection windowConnection_;
+    Connection focusConnection_;
+    Connection pointerConnection_;
 };
 
 } /* namespace my */

@@ -77,16 +77,19 @@ alpha6.0 明确新增/替换：
 alpha7.0 不改变 C++ ABI 目标，但新增：
 
 - `my::EventBus`：按 C++ 类型订阅玩法边沿事件；
+- `Window::events()` 与 `my/window_events.hpp`：关闭/缩放/焦点/指针进出/
+  手柄插拔事件；标题栏 X 与 Alt+F4 统一为一个 `WindowCloseEvent`；
 - `GameObject::onFlush(double dt, EventBus&)`；每个 `GameObject` 持有共享 `Input*`；
 - `GameObject::onFlush` / `World::flush` / `Scene::flush`；
 - `Input::getVector` 与 `ActionEvent`；
-- alpha6.0 → alpha7.0 源码兼容；新增公共类型，旧的 `onUpdate` 仍可工作。
+- alpha6.0 → alpha7.0 大部分源码兼容；窗口生命周期的旧 `EventType`
+  由类型化事件替代，旧的 `onUpdate` 仍可工作。
 
 ## 4. 版本历史
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
-| alpha7.0 | 2026-12-06 | 实例字段轮询、类型化 EventBus、onFlush(dt, EventBus&)、Input getVector/ActionEvent |
+| alpha7.0 | 2026-12-06 | 实例字段轮询、类型化 EventBus、窗口生命周期事件、onFlush(dt, EventBus&)、Input getVector/ActionEvent |
 | alpha6.0 | 2026-12-05 | 公共 API 全面 C++ 化；RAII/智能指针；C++ 对象模型；XP 二进制保持 |
 | alpha5.0 | 2026-11-13 | UI/世界分离；`my_object` 纯类型系统；window 私有 UI 根；scene + stage |
 | alpha4.3 | 2026-11-11 | OpenGL 1.4 固定管线；POT 纹理；XP 手柄修复 |

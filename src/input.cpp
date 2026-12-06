@@ -5,6 +5,8 @@
 
 #include "my/dispatcher.hpp"
 #include "my/event_bus.hpp"
+#include "my/window.hpp"
+#include "my/window_events.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -38,7 +40,8 @@ bool held(const std::vector<int>& keys, const std::vector<int>& scancodes,
 
 Input::Input()
     : actions_(), bindings_(), keys_(), scancodes_(), mouse_(),
-      gamepadButtons_(), gamepadAxes_(), deadzone_(0.2), eventBus_(nullptr) {
+      gamepadButtons_(), gamepadAxes_(), deadzone_(0.2), eventBus_(nullptr),
+      windowConnections_(), windowEventsAttached_(false) {
     for (int i = 0; i < 8; ++i) {
         mouse_[i] = false;
     }
@@ -50,7 +53,9 @@ Input::Input()
     }
 }
 
-Input::~Input() {}
+Input::~Input() {
+    detach();
+}
 
 int Input::findAction(const std::string& name) const {
     for (std::size_t i = 0; i < actions_.size(); ++i) {
@@ -212,27 +217,6 @@ void Input::handleEvent(const Event& ev) {
         }
         break;
 
-    case EventType::GamepadRemoved:
-        for (int i = 0; i < 32; ++i) gamepadButtons_[i] = false;
-        for (int i = 0; i < 8; ++i) gamepadAxes_[i] = 0.0;
-        changed = true;
-        break;
-
-    case EventType::FocusOut:
-        keys_.clear();
-        scancodes_.clear();
-        for (int i = 0; i < 8; ++i) mouse_[i] = false;
-        for (int i = 0; i < 32; ++i) gamepadButtons_[i] = false;
-        for (int i = 0; i < 8; ++i) gamepadAxes_[i] = 0.0;
-        changed = true;
-        break;
-
-    case EventType::WindowLeave:
-        /* 鼠标离开窗口只清鼠标；键盘状态仍由 FocusOut 负责。 */
-        for (int i = 0; i < 8; ++i) mouse_[i] = false;
-        changed = true;
-        break;
-
     default:
         break;
     }
@@ -338,11 +322,80 @@ void Input::setDeadzone(double deadzone) {
 }
 
 Connection Input::attach(UiDispatcher& dispatcher) {
+    if (dispatcher.window_ != nullptr) {
+        attachWindowEvents(*dispatcher.window_);
+    }
     return dispatcher.addNotifier(
         100, [this](Event& ev) {
             handleEvent(ev);
             return false;
         });
+}
+
+Connection Input::attach(Window& window) {
+    return attach(window.uiDispatcher());
+}
+
+void Input::detach() {
+    windowConnections_.clear();
+    windowEventsAttached_ = false;
+}
+
+void Input::attachWindowEvents(Window& window) {
+    if (windowEventsAttached_) {
+        return;
+    }
+    windowEventsAttached_ = true;
+    windowConnections_.push_back(window.events().on<WindowFocusEvent>(
+        [this](const WindowFocusEvent& ev) {
+            if (!ev.focused) {
+                clearAll();
+            }
+        }));
+    windowConnections_.push_back(window.events().on<WindowPointerEvent>(
+        [this](const WindowPointerEvent& ev) {
+            if (!ev.entered) {
+                clearMouse();
+            }
+        }));
+    windowConnections_.push_back(window.events().on<GamepadConnectionEvent>(
+        [this](const GamepadConnectionEvent& ev) {
+            if (!ev.connected) {
+                clearGamepad();
+            }
+        }));
+}
+
+void Input::clearAll() {
+    keys_.clear();
+    scancodes_.clear();
+    for (int i = 0; i < 8; ++i) {
+        mouse_[i] = false;
+    }
+    for (int i = 0; i < 32; ++i) {
+        gamepadButtons_[i] = false;
+    }
+    for (int i = 0; i < 8; ++i) {
+        gamepadAxes_[i] = 0.0;
+    }
+    recompute();
+}
+
+void Input::clearMouse() {
+    for (int i = 0; i < 8; ++i) {
+        mouse_[i] = false;
+    }
+    recompute();
+}
+
+void Input::clearGamepad() {
+    for (int i = 0; i < 32; ++i) {
+        gamepadButtons_[i] = false;
+    }
+    for (int i = 0; i < 8; ++i) {
+        gamepadAxes_[i] = 0.0;
+    }
+    recompute();
 }
 
 void Input::recompute() {

@@ -14,6 +14,7 @@ namespace my {
 
 class UiDispatcher;
 class EventBus;
+class Window;
 
 /* 动作边沿事件；成功订阅后由 Input 在 pressed/released 时发出。
  * action 是 Input 内部稳定索引，name 在 Input 存活期间有效。 */
@@ -49,8 +50,13 @@ public:
     void setDeadzone(double deadzone);
     double deadzone() const { return deadzone_; }
 
-    /* 挂到窗口 UI 派发器的通知链；Connection 析构时自动摘链。 */
+    /* 挂到窗口 UI 派发器的通知链；Connection 析构时自动摘链。
+     * 同时订阅窗口焦点/指针/手柄插拔事件来清空持续状态。 */
     Connection attach(UiDispatcher& dispatcher);
+    Connection attach(Window& window);
+
+    /* 摘除窗口生命周期事件订阅；原始输入通知链由返回的 Connection 管理。 */
+    void detach();
 
     /* 动作边沿事件出口；不拥有 EventBus。 */
     void setEventBus(EventBus* bus) { eventBus_ = bus; }
@@ -113,7 +119,11 @@ private:
     int ensureAction(const std::string& name);
     bool addBinding(int action, BindKind kind, int code, int negative,
                     int positive, bool invert);
+    void attachWindowEvents(Window& window);
     void handleEvent(const Event& ev);
+    void clearAll();
+    void clearMouse();
+    void clearGamepad();
     void recompute();
     void emitAction(int action, bool pressed);
 
@@ -126,6 +136,8 @@ private:
     double gamepadAxes_[8];
     double deadzone_;
     EventBus* eventBus_;
+    std::vector<Connection> windowConnections_;
+    bool windowEventsAttached_;
 };
 
 } /* namespace my */
