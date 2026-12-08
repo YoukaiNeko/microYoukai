@@ -3,12 +3,29 @@
  * =========================================================================== */
 #include "my/stage.hpp"
 
+#include "my/input.hpp"
+#include "my/renderer.hpp"
+#include "my/window.hpp"
+
 #include <algorithm>
 
 namespace my {
 
 Stage::Stage(Window& window)
-    : window_(&window), scenes_(), commands_(), applying_(false) {}
+    : window_(&window), scenes_(), commands_(), audio_(nullptr),
+      applying_(false) {}
+
+Window& Stage::window() const {
+    return *window_;
+}
+
+Input& Stage::input() const {
+    return window_->input();
+}
+
+Renderer& Stage::renderer() const {
+    return window_->renderer();
+}
 
 Stage::~Stage() {
     commands_.clear();

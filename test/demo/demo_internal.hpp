@@ -14,10 +14,9 @@
 
 struct DemoApp {
     std::unique_ptr<my::Window> window;
-    std::unique_ptr<my::Renderer> renderer;
+    my::Renderer* renderer;   // 观察指针：Window 拥有 Renderer
     std::unique_ptr<my::Audio> audio;
-    std::unique_ptr<my::Input> input;
-    my::Connection inputConnection;
+    my::Input* input;         // 观察指针：Window 拥有 Input
     std::unique_ptr<my::Stage> stage;
 
     std::shared_ptr<my::Font> font;

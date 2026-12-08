@@ -1,6 +1,6 @@
 # 构建与测试规范
 
-本文定义 alpha7.0 的构建矩阵、测试分层与质量门禁。
+本文定义 alpha7.1 的构建矩阵、测试分层与质量门禁。
 
 ## 1. 构建矩阵
 
@@ -39,7 +39,7 @@ win32sdk\MinGW\bin\g++.exe -std=gnu++14 -Iinclude -fsyntax-only include\microYou
 
 | 目标 | 内容 |
 |---|---|
-| `make autotest` | 对象树、UI 布局/拾取、场景栈、modal/additive、事件桥、窗口生命周期事件、类型化事件总线、状态轮询/onFlush、输入（keycode + scancode + IME 默认关闭 + 自定义动作向量）、渲染、音频对象 |
+| `make autotest` | 对象树、UI 布局/拾取、场景栈、modal/additive、事件桥、窗口生命周期事件、类型化事件总线、Window 自持 Renderer/Input、mainLoop/runFrame、状态轮询/onFlush、输入（keycode + scancode + IME 默认关闭 + 自定义动作向量）、渲染、音频对象 |
 | `make selftest` | SDL/图像/字体/音频/OpenGL/gettext 加载 |
 | `make demo` | 菜单、世界 HUD、modal 暂停层、additive 调试层 |
 
@@ -48,9 +48,10 @@ win32sdk\MinGW\bin\g++.exe -std=gnu++14 -Iinclude -fsyntax-only include\microYou
 提交前至少确认：
 
 - Debug/Release 构建无 warning；
-- `--autotest`：171 checks，0 failures（两种配置）；
+- `--autotest`：178 checks，0 failures（两种配置）；
 - `--selftest`：PASS，0 fail / 0 warn；
-- 25 个公共头文件独立编译；
+- 26 个公共头文件独立编译；
+- `test/humanization` 能用 `mainLoop(stage, 3)` 独立运行；
 - demo 菜单、世界、modal/additive 截图检查；
 - PE 子系统 5.1，且没有 libstdc++/libgcc DLL 导入；
 - `my::versionString()` / `my::versionNumber()` 与头文件一致。
@@ -68,6 +69,8 @@ test\demo\bin\Debug\microYoukai.exe --frames 120 --shot out.png
 test\demo\bin\Debug\microYoukai.exe --frames 4 --scene play --shot play.png
 test\demo\bin\Debug\microYoukai.exe --frames 4 --scene pause --shot pause.png
 test\demo\bin\Debug\microYoukai.exe --frames 4 --scene debug --shot debug.png
+test\humanization\build.bat
+test\humanization\bin\Debug\microYoukai.exe 3
 ```
 
 POSIX：

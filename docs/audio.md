@@ -1,6 +1,6 @@
 # 音频子系统
 
-> Version: alpha7.0
+> Version: alpha7.1
 > Backend: SDL2_mixer 2.0.4
 
 `my::Audio` 负责设备、解码器、音效播放、音乐流和音量总线。音频是可选能力：
@@ -30,7 +30,15 @@ if (!audio->available()) {
 `-1`，错误文本在 `error()`。
 
 `Audio` 由应用以 `std::unique_ptr` 持有，析构时停止通道、释放当前音乐并关闭
-设备。
+设备。使用默认主循环时把非拥有指针交给 Stage：
+
+```cpp
+my::Stage stage(*window);
+stage.setAudio(audio.get());
+return my::mainLoop(stage);   // 每帧自动 audio->update()
+```
+
+自定义循环仍需自己调用 `audio->update()`。
 
 ## 2. 资源
 

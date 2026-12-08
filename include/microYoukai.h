@@ -1,7 +1,7 @@
 /* ===========================================================================
  * include/microYoukai.h - microYoukai C++ 统一入口
  *
- * Version: alpha7.0
+ * Version: alpha7.1
  *
  * 用法：
  *   #include "microYoukai.h"
@@ -32,9 +32,11 @@
 #include "my/renderer.hpp"
 #include "my/scene.hpp"
 #include "my/stage.hpp"
+#include "my/main_loop.hpp"
 #include "my/input.hpp"
 #include "my/sound.hpp"
 #include "my/music.hpp"
 #include "my/audio.hpp"
+#include "my/keycode.hpp"
 
 #endif /* MICRO_YOUKAI_MICROYOUKAI_H */

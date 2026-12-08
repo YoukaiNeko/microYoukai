@@ -1,4 +1,4 @@
-# microYoukai alpha7.0 C++ API 速查
+# microYoukai alpha7.1 C++ API 速查
 
 > Target: Windows XP+ / POSIX
 > Toolchain: C++14 + SDL2 + OpenGL 1.4+（固定管线，POT 纹理）
@@ -169,6 +169,9 @@ bool pointerInside() const;
 bool makeCurrent();
 void present();
 bool setFullscreen(bool on);
+
+Renderer& renderer() const;   // Window 自动创建并持有
+Input& input() const;         // Window 自动创建并绑定
 bool setTextInputEnabled(bool enabled);
 bool textInputEnabled() const;
 
@@ -185,6 +188,10 @@ UiDispatcher& uiDispatcher() const;
 
 窗口私有持有 `Ui` 根；场景 UI 层在 `Scene::enter()` 时 attach，在
 `leave()` 时 detach。窗口不拥有世界或场景。
+
+窗口同时自动创建并持有 `Renderer` 与 `Input`，并完成 Input 到
+UI 派发器/窗口事件的 attach。因此用户不再手写 `Renderer::create` 或
+`Input::attach`，直接使用 `window.renderer()` / `window.input()`。
 
 窗口生命周期用类型化事件（`my/window_events.hpp`）：
 
@@ -245,6 +252,13 @@ virtual void onUpdate(double dt);
 ```cpp
 Stage(Window& window);
 
+Window& window() const;
+Input& input() const;
+Renderer& renderer() const;
+
+void setAudio(Audio* audio);   // 可选，非拥有
+Audio* audio() const;
+
 bool push(std::unique_ptr<Scene> scene, SceneMode mode);
 bool pop();
 bool replace(std::unique_ptr<Scene> scene);
@@ -260,7 +274,28 @@ Scene* bottom();
 - `replace` 接管新根场景；
 - 根场景不能 `pop`；
 - 所有切换在 `apply()` 生效；
-- `apply()` 由应用在帧末调用。
+- `mainLoop` 会调用 `apply()`；自定义循环在帧末调用。
+
+## 6.1 `my::mainLoop`
+
+```cpp
+bool runFrame(Stage& stage, double dt);
+int mainLoop(Stage& stage, int maxFrames = 0);
+```
+
+`mainLoop` 是默认运行时：
+
+```text
+apply -> input.beginFrame -> window.pump
+-> scene.update/flush/updateCameras
+-> optional audio.update
+-> uiRoot.update
+-> render all views + UI -> present -> apply
+```
+
+- `maxFrames <= 0` 时一直运行到窗口关闭；
+- 返回 `0` 正常退出，`1` 渲染失败；
+- 需要截图/固定步长时自己循环调用 `runFrame(stage, dt)`。
 
 ---
 
@@ -314,7 +349,7 @@ void endRender(Renderer& renderer);
 ## 8. `my::Renderer`
 
 ```cpp
-static std::unique_ptr<Renderer> create(Window& window);
+/* Renderer 由 Window 自动创建；通过 window.renderer() 取得。 */
 
 bool begin(bool clear);
 void end();
@@ -340,6 +375,8 @@ const char* glVersion() const;
 const char* glRenderer() const;
 ```
 
+- `Renderer::create` 不对外公开；`Window` 负责创建、持有和在 GL 上下文
+  有效时销毁；
 - world pass 使用米制投影；
 - UI pass 使用像素投影，y 向下；
 - 两者都按 `worldZ` 稳定排序；
@@ -466,7 +503,7 @@ void setRoot(UiNode* root);
 ## 10. 输入 / 音频 / 资源 / 文本
 
 ```cpp
-Input input;
+Input& input = window.input();            // Window 自动创建并 attach
 input.bindKey("move_left", SDLK_a);       // 名字由使用者定义
 input.bindKey("move_left", SDLK_LEFT);
 input.bindKey("move_right", SDLK_d);
@@ -476,7 +513,6 @@ input.bindKey("move_up", SDLK_UP);
 input.bindKey("move_down", SDLK_s);
 input.bindKey("move_down", SDLK_DOWN);
 input.bindKey("jump", SDLK_SPACE);
-Connection node = input.attach(window);   // 原始输入 + 窗口焦点/指针事件
 input.setEventBus(&scene.events());
 
 input.beginFrame();
@@ -485,13 +521,13 @@ Vec2 dir = input.getVector("move_left", "move_right",
 double jump = input.axis("jump");
 
 auto audio = Audio::create();
+stage.setAudio(audio.get());            // mainLoop 每帧自动 update
 auto click = audio->loadSound("click.wav");
 int channel = audio->play(click, 0, 0.35f);
-audio->update();
 ```
 
-- `attach(Window&)` 同时订阅窗口焦点、指针离开和手柄断开事件；失焦时清空
-  持续输入状态，`detach()` 摘除这些订阅；
+- `Window` 自动 attach Input，并订阅窗口焦点、指针离开和手柄断开事件；
+  失焦时清空持续输入状态；
 - `Sound` / `Music` 是 `shared_ptr`；播放期间 `Audio` 额外持有引用；
 - 设备不可用时 `Audio::create()` 仍返回对象，`available() == false`；
 - `Texture::load()` / `Texture::fromSurface()` 返回 `shared_ptr<Texture>`；

@@ -1,6 +1,6 @@
 # 场景上下文与场景栈
 
-> Version: alpha7.0
+> Version: alpha7.1
 
 ## 1. 场景拥有什么
 
@@ -59,18 +59,14 @@ scene.flush(dt, input);   // 遍历 world 树，每个 GameObject onFlush
 
 ```cpp
 my::Stage stage(window);
-
 stage.replace(std::make_unique<MenuScene>(window));  // NORMAL 根
-stage.apply();
 
-stage.push(std::make_unique<PauseScene>(window), my::SceneMode::Modal);
-stage.apply();
+// 在 Scene::onUpdate / 事件回调里按需切换：
+// stage.push(std::make_unique<PauseScene>(window), my::SceneMode::Modal);
+// stage.push(std::make_unique<DebugScene>(window), my::SceneMode::Additive);
+// stage.pop();
 
-stage.push(std::make_unique<DebugScene>(window), my::SceneMode::Additive);
-stage.apply();
-
-stage.pop();
-stage.apply();
+return my::mainLoop(stage);   // 自动 apply、输入、更新、渲染、present
 ```
 
 规则：
@@ -79,8 +75,9 @@ stage.apply();
 - `replace` 接管新根场景；
 - 根场景不能 `pop`，返回 `false`；
 - 成功即接管 `unique_ptr`；失败时传入场景被销毁；
-- 切换在 `apply()` 生效；`apply()` 由应用在帧末调用；
-- stage 不做 update/draw/input，由应用遍历。
+- 切换在 `apply()` 生效；`mainLoop` 每帧自动调用 `apply()`；
+- `Stage` 提供 `window()` / `input()` / `renderer()` / 可选 `audio()`，
+  自身仍不拥有这些服务。
 
 ## 4. 模式
 

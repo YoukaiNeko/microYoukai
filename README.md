@@ -1,26 +1,40 @@
 # microYoukai
 
-> Version: alpha7.0
+
+> Version: alpha7.1
 > Status: alpha
 > Target: Windows XP+ / POSIX
 > Language: C++14 (`namespace my`)
 
-microYoukai 是一个使用 C++ 编写的 2D 游戏引擎，基于 SDL2 与 OpenGL 1.4+。
-alpha7.0 在 alpha6.0 的 C++ API 上增加了通用事件/轮询服务：
+microYoukai 是我从 2026 年初就想开始写的一个游戏引擎，依稀记得故事的开始是我在一台安装了Windows XP 32 位系统的低配 ThinkPad r60e 上用 Code::Blocks 和 GCC 5 写了一个可以同时在 Windows NT 和 POSIX 系统下正常编译的项目，面对自己搓出来的极致兼容性的可谓是大为欣喜。然后就一点一点堆代码，也历经了不少次的重构，后来把主要开发平台换到我的一台台式机之后也没有改变这个极致的兼容性，后来用了 DeepSeek 来构建这个项目显著的提高了进展。然而我垮在了 DeepSeek 前面，因为这个纯 C 语言看上去实在是太曲折了。我为了让代码不那么难懂，在最近换成了 C++。诚然 C++ 谈不上简单，但是代码确实比 Linux Kernel 风格的面对对象的 C 语言简单易懂多了。顺便一提，编译的场景也是蔚为壮观（笑）
 
+虽然有 DeepSeek 介入，我也会经常维护 API 面向人的一面，test/humanization 文件夹就是专门为了实践这些 API 而建立的。
+
+高二学业不易，更新缓慢是常态，有意合作者请发送邮件至 fly2theluna@hotmail.com - 2026/12/9 零点 家中小记
+
+
+microYoukai 是一个使用 C++ 编写的 2D 游戏引擎，基于 SDL2 与 OpenGL 1.4+。
+alpha7.1 在 alpha7.0 的事件/轮询模型上，把之前要自己写的mainLoop也收进了引擎：
+
+- **Window 自持服务**：`Window::create()` 自动创建 Renderer 与 Input，
+  用户通过 `window->renderer()` / `window->input()` 使用；
+- **默认主循环**：组装 Stage 与根场景后直接 `my::mainLoop(stage)`，
+  不再手写输入泵、更新、渲染、present 与 scene apply；
 - **状态（State）**：就是实例自己的 C++ 字段，例如 `Enemy::hp`；
-  持有目标实例即可轮询，不复制到额外的状态表；
-- **事件（Event）**：输入/UI 继续使用树形 `Event`，玩法使用类型化
-  `EventBus`，两者都返回 RAII `Connection`；
+  持有目标实例即可访问；
+- **事件（Event）**：输入/UI 继续使用树形 `Event`，玩法与窗口生命周期使用
+  类型化 `EventBus`，两者都返回 RAII `Connection`；
 - **轮询钩子**：`World::flush` 遍历启用节点调用 `GameObject::onFlush`；
   每个节点持有同一个 `Input*`，可直接轮询输入；
-- **输入动作**：`Input::getVector` 接受用户注册的动作名，不写死方向；
+- **输入动作**：`Input::getVector` 接受用户注册的动作名；
 - 对象生命周期由容器 `unique_ptr`、共享资源 `shared_ptr` 与 RAII 连接句柄管理；
 - 公开入口为 `#include "microYoukai.h"`，全部类型位于 `namespace my`；
 - Windows 构建仍静态链接 gcc/libstdc++ 运行时，PE 子系统版本固定为 5.01，
-  可直接在 Windows XP 上运行。
+  使用项目内置的 sdk 的编译产物可直接在 Windows XP 上运行。
 
-## 设计约束
+### Copyright (c) 2026-2027 YoukaiNeko. All rights reserved.
+
+## 设计约定
 
 - 世界树节点继承 `my::GameObject`，UI 节点继承 `my::UiNode`；
 - 父节点以 `std::unique_ptr` 独占子节点，外部指针均为观察指针；
@@ -47,45 +61,47 @@ my::EventTarget                名字、监听器（事件目标）
 │       ├── my::UiButton
 │       ├── my::UiSlider
 │       └── my::CameraView     相机显示区域
-├── my::Window                 窗口 + GL + UI 输入泵 + 私有 UI 根
+├── my::Window                 窗口 + GL + Renderer + Input + UI 根
 └── my::Scene                  场景上下文
 ```
 
 运行时关系：
 
 ```text
-my::Stage
-└── my::Scene
-    ├── World*                 世界根（Camera 是它的子节点）
-    ├── Ui*                    场景 UI 层（attach 到 Window 的 UI 根）
-    ├── Camera*                默认相机（观察）
-    ├── CameraView*            默认显示区域（由 Ui 拥有）
-    ├── EventBus               场景级类型化事件
-    └── Dispatcher             世界事件派发器
+my::mainLoop(stage)
+└── my::Stage                  Window* + 场景栈 + 可选 Audio*
+    └── my::Scene
+        ├── World*             世界根（Camera 是它的子节点）
+        ├── Ui*                场景 UI 层（attach 到 Window 的 UI 根）
+        ├── Camera*            默认相机（观察）
+        ├── CameraView*        默认显示区域（由 Ui 拥有）
+        ├── EventBus           场景级类型化事件
+        └── Dispatcher         世界事件派发器
 ```
 
 ## 核心模块
 
 - **事件目标**：`my::EventTarget` 只用 C++ 虚函数提供 `listen()` 与 `onEvent()`；
-  不再有 `typeName()` 或父指针，父子关系属于各自的树节点类型；
-- **实例状态**：直接使用 C++ 字段（例如 `double hp`）；持有目标实例就能读取，
-  引擎不复制一份状态存储；
+- **实例状态**：直接使用 C++ 字段（例如 `double hp`）；持有目标实例就能读取；
 - **输入服务**：每个 `GameObject` 通过 `input()` 持有同一个 `Input*`，
   `onFlush` 里直接轮询；
-- **玩法事件**：`my::EventBus` 按 C++ 类型订阅/发送，不依赖 RTTI，
-  不占用 `EventType` 的 32 位；
+- **玩法事件**：`my::EventBus` 按 C++ 类型订阅/发送；
 - **每帧轮询**：`GameObject::onFlush(double dt, EventBus& events)`，由 `Scene::flush` 驱动；
 - **世界对象**：`my::GameObject`，米制坐标、锚点、旋转/缩放、世界矩阵、命中测试；
 - **像素 UI**：`my::UiNode`，绝对像素矩形、像素 z、纹理/颜色/UV；
-- **窗口**：`my::Window::create()`，拥有 SDL 窗口、GL 上下文、UI 根与输入泵；
+- **窗口**：`my::Window::create()`，拥有 SDL 窗口、GL 上下文、Renderer、
+  Input、UI 根与输入泵；
 - **窗口生命周期**：`my::Window::events()` 用类型化事件描述关闭/缩放/焦点/
   指针进出/手柄插拔；标题栏 X 与 Alt+F4 是同一个 `WindowCloseEvent`，默认
   接受并让主循环退出；
+- **主循环**：`my::mainLoop(stage)` 负责 beginFrame/pump/update/flush/
+  updateCameras/UI/render/present/apply；`my::runFrame(stage, dt)` 供自定义循环；
 - **事件**：`my::Dispatcher`（世界）与 `my::UiDispatcher`（UI）分离，
   `my::CameraView` 把像素事件换算成世界事件；
-- **渲染**：`my::Renderer` 负责 world pass 与 UI pass，按 `worldZ` 稳定排序；
+- **渲染**：`Window` 持有 `my::Renderer`，负责 world pass 与 UI pass，
+  按 `worldZ` 稳定排序；
 - **场景**：`my::Scene` 虚函数钩子；`my::Stage` 管理 push/pop/replace、
-  modal/additive 与延迟切换；
+  modal/additive 与延迟切换，并转发 window/input/renderer/audio；
 - **文本**：`my::Text` 是像素 UI 节点；
 - **音频**：`my::Audio` + `my::Sound` / `my::Music`；
 - **输入**：`my::Input` 把键鼠/手柄映射为具名动作，`getVector` 使用用户动作名。
@@ -106,7 +122,8 @@ my::Stage
 | [`my/window_events.hpp`](include/my/window_events.hpp) | `WindowCloseEvent`、`WindowResizeEvent`、`WindowFocusEvent`、`WindowPointerEvent`、`GamepadConnectionEvent` |
 | [`my/renderer.hpp`](include/my/renderer.hpp) | `Renderer` |
 | [`my/scene.hpp`](include/my/scene.hpp) | `Scene`、`SceneMode` |
-| [`my/stage.hpp`](include/my/stage.hpp) | `Stage` |
+| [`my/stage.hpp`](include/my/stage.hpp) | `Stage`（场景栈 + 运行时访问器） |
+| [`my/main_loop.hpp`](include/my/main_loop.hpp) | `mainLoop`、`runFrame` |
 | [`my/camera.hpp`](include/my/camera.hpp) | `Camera` |
 | [`my/camera_view.hpp`](include/my/camera_view.hpp) | `CameraView` |
 | [`my/dispatcher.hpp`](include/my/dispatcher.hpp) | `Dispatcher`、`UiDispatcher` |
@@ -121,15 +138,15 @@ my::Stage
 
 ```cpp
 std::printf("%s (%#x)\n", my::versionString(), my::versionNumber());
-/* alpha7.0 (0x70000) */
+/* alpha7.1 (0x70100) */
 ```
 
-## 最小运行时
+## 最小可运行程序
 
 ```cpp
 #include "microYoukai.h"
 
-#include <cstdio>
+#include <SDL2/SDL.h>
 
 class MainScene : public my::Scene {
 public:
@@ -147,53 +164,27 @@ int main() {
     if (!window) {
         return 1;
     }
-    auto renderer = my::Renderer::create(*window);
-    if (!renderer) {
-        return 1;
-    }
+
+    window->input().bindKeyPair("move_x", SDLK_a, SDLK_d);
+    window->input().bindKeyPair("move_y", SDLK_s, SDLK_w);
+
     my::Stage stage(*window);
     stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
-    stage.apply();
 
-    my::Input input;
-    my::Connection inputNode = input.attach(*window);
-
-    while (!window->shouldClose()) {
-        input.beginFrame();
-        window->pump();
-        for (int i = 0; i < stage.count(); ++i) {
-            my::Scene* scene = stage.at(i);
-            scene->update(1.0 / 60.0);
-            if (scene->active()) {
-                scene->flush(1.0 / 60.0, input);
-                scene->updateCameras(1.0 / 60.0);
-            }
-        }
-        window->uiRoot().update();
-
-        renderer->begin(true);
-        bool firstWorld = true;
-        for (int i = 0; i < stage.count(); ++i) {
-            my::Scene* scene = stage.at(i);
-            for (my::CameraView* view : scene->views()) {
-                if (view == nullptr || view->world() == nullptr) {
-                    continue;
-                }
-                if (view->beginRender(*renderer, firstWorld)) {
-                    view->drawWorld(*renderer);
-                    view->endRender(*renderer);
-                    firstWorld = false;
-                }
-            }
-        }
-        renderer->drawUi(window->uiRoot());
-        renderer->end();
-        window->present();
-        stage.apply();
-    }
-    return 0;
+    return my::mainLoop(stage);
 }
 ```
+
+`Window` 已经自动创建 Renderer 与 Input；`Stage` 只保存 Window 指针和
+场景栈。需要音频时：
+
+```cpp
+auto audio = my::Audio::create();
+stage.setAudio(audio.get());   // mainLoop 每帧自动 audio.update()
+```
+
+需要截图、固定步长或自定义统计时，可以不调用 `mainLoop`，改用
+`my::runFrame(stage, dt)` 组合自己的循环。
 
 `Ui` 可创建像素控件：
 
@@ -230,7 +221,6 @@ public:
         setPosition(x() + dir.x * 4.5 * dt,
                     y() + dir.y * 4.5 * dt);
 
-        // 持有目标实例即可轮询，不需要额外状态表
         if (target_->hp <= 0.0) {
             // 持续条件
         }
@@ -335,12 +325,12 @@ win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
 应看到 `MajorSubsystemVersion 5`、`MinorSubsystemVersion 1`，且没有
 `libstdc++-6.dll` / `libgcc_s_*.dll` 导入。
 
-## 本次 alpha7.0 验证
+## 本次 alpha7.1 验证 （DeepSeek辅助）
 
 - 干净构建：Debug / Release 无 warning / error；
-- `--autotest`：171 checks，0 failures（Debug 与 Release）；
+- `--autotest`：178 checks，0 failures（Debug 与 Release）；
 - `--selftest`：PASS，0 fail / 0 warn；
-- 25 个公共头文件独立编译通过；
+- 26 个公共头文件独立编译通过；
 - demo 菜单、世界 HUD、modal 暂停层与 additive 调试层截图检查通过；
 - PE 子系统 5.1，未依赖 libstdc++ / libgcc DLL。
 
@@ -350,17 +340,18 @@ win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
 |---|---|
 | [docs/game.md](docs/game.md) | 应用运行时：window/renderer/stage/scene/UI 主循环 |
 | [docs/scene.md](docs/scene.md) | 场景上下文、场景栈、modal/additive、UI 层 |
-| [docs/api.md](docs/api.md) | alpha7.0 公共 API 速查 |
+| [docs/api.md](docs/api.md) | alpha7.1 公共 API 速查 |
 | [docs/migration.md](docs/migration.md) | C API 到 C++ API 的迁移对照 |
 | [docs/event_target.md](docs/event_target.md) | 事件目标与所有权 |
 | [docs/events.md](docs/events.md) | 世界/UI 事件派发 |
 | [docs/camera.md](docs/camera.md) | 相机与相机显示区域 |
 | [docs/audio.md](docs/audio.md) | 音频子系统 |
-| [docs/testing.md](docs/testing.md) | 构建矩阵与质量门禁 |
+| [docs/testing.md](docs/testing.md) | 构建矩阵与质量要求 |
 | [docs/versioning.md](docs/versioning.md) | 版本规则与兼容性策略 |
 | [docs/performance.md](docs/performance.md) | 性能与内存 |
 | [test/demo/README.md](test/demo/README.md) | demo 结构与操作 |
 
 ## 许可
 
-见仓库根目录的许可文件。
+暂时没有呢 暂时版权所有
+

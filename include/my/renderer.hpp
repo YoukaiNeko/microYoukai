@@ -1,7 +1,8 @@
 /* ===========================================================================
  * include/my/renderer.hpp - OpenGL 1.4+ 渲染器（世界 pass / UI pass）
  *
- * 通过 Renderer::create 创建；实现细节隐藏在 pimpl 中。
+ * 由 Window 自动创建并持有；通过 window.renderer() 使用。
+ * 实现细节隐藏在 pimpl 中。
  * =========================================================================== */
 #ifndef MICRO_YOUKAI_MY_RENDERER_HPP
 #define MICRO_YOUKAI_MY_RENDERER_HPP
@@ -21,7 +22,6 @@ struct Mat2x3;
 
 class Renderer {
 public:
-    static std::unique_ptr<Renderer> create(Window& window);
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
@@ -52,8 +52,11 @@ public:
     const char* glRenderer() const;
 
 private:
+    friend class Window;
+
     struct Impl;
 
+    static std::unique_ptr<Renderer> create(Window& window);
     explicit Renderer(Window& window);
 
     void flushBatches(unsigned int mode);

@@ -4,6 +4,8 @@
 #include "my/window.hpp"
 
 #include "my/dispatcher.hpp"
+#include "my/input.hpp"
+#include "my/renderer.hpp"
 #include "my/ui.hpp"
 
 #include <SDL2/SDL.h>
@@ -110,7 +112,10 @@ Window::Window(std::string title, int pixelWidth, int pixelHeight)
       impl_(new Impl()),
       uiRoot_(),
       events_(),
-      uiDispatcher_() {}
+      uiDispatcher_(),
+      renderer_(),
+      input_(),
+      inputConnection_() {}
 
 Window::~Window() {
     shutdown();
@@ -196,11 +201,22 @@ bool Window::initialize() {
     msaaSamples_ = samples > 0 ? static_cast<int>(samples) : 0;
     vsync_ = SDL_GL_SetSwapInterval(1) == 0;
 
+    /* 渲染器跟窗口同生命周期；必须在 GL 上下文仍有效时创建/销毁。 */
+    renderer_ = Renderer::create(*this);
+    if (!renderer_) {
+        shutdown();
+        return false;
+    }
+
     uiDispatcher_.reset(new UiDispatcher(*this));
     uiRoot_.reset(new Ui(*this));
     uiRoot_->setZ(0.0);
     uiRoot_->setPickable(false);
     uiDispatcher_->setRoot(uiRoot_.get());
+
+    /* 输入服务自动挂到窗口：原始输入 + 窗口焦点/指针/手柄事件。 */
+    input_.reset(new Input());
+    inputConnection_ = input_->attach(*this);
 
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0) {
         impl_->gamepadsReady = true;
@@ -231,7 +247,11 @@ bool Window::initialize() {
 }
 
 void Window::shutdown() {
-    /* 先断开生命周期事件的所有订阅，再拆 UI 派发器与 GL 资源。 */
+    /* 先拆依赖 GL 上下文的渲染器、输入订阅，再拆 UI 与窗口资源。 */
+    inputConnection_.disconnect();
+    input_.reset();
+    renderer_.reset();
+
     events_.clear();
     uiDispatcher_.reset();
     uiRoot_.reset();
@@ -534,6 +554,14 @@ void Window::present() {
     if (impl_ && impl_->window != nullptr) {
         SDL_GL_SwapWindow(impl_->window);
     }
+}
+
+Renderer& Window::renderer() const {
+    return *renderer_;
+}
+
+Input& Window::input() const {
+    return *input_;
 }
 
 bool Window::setFullscreen(bool on) {

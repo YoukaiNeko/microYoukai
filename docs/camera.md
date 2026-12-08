@@ -1,6 +1,6 @@
 # 相机与相机显示区域
 
-> Version: alpha7.0
+> Version: alpha7.1
 
 ## 1. 分工
 

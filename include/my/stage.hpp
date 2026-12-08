@@ -14,6 +14,9 @@
 namespace my {
 
 class Window;
+class Input;
+class Renderer;
+class Audio;
 
 class Stage {
 public:
@@ -22,6 +25,15 @@ public:
 
     Stage(const Stage&) = delete;
     Stage& operator=(const Stage&) = delete;
+
+    /* 运行时入口：mainLoop(stage) 通过这些访问器拿到窗口服务。 */
+    Window& window() const;
+    Input& input() const;
+    Renderer& renderer() const;
+
+    /* 可选音频服务；Stage 不拥有 Audio，调用者保证其生命周期。 */
+    void setAudio(Audio* audio) { audio_ = audio; }
+    Audio* audio() const { return audio_; }
 
     /* 成功即接管 scene；失败时 scene 被销毁。 */
     bool push(std::unique_ptr<Scene> scene, SceneMode mode);
@@ -61,6 +73,7 @@ private:
     Window* window_;
     std::vector<std::unique_ptr<Scene>> scenes_;
     std::vector<Command> commands_;
+    Audio* audio_;
     bool applying_;
 };
 

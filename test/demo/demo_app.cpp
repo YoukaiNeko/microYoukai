@@ -585,7 +585,7 @@ private:
  * DemoApp
  * ========================================================================== */
 DemoApp::DemoApp()
-    : window(), renderer(), audio(), input(), inputConnection(), stage(),
+    : window(), renderer(nullptr), audio(), input(nullptr), stage(),
       font(), fontBig(), resizeConnection(), click(),
       menuScene(nullptr), playScene(nullptr), pauseScene(nullptr),
       debugScene(nullptr), menuUi(nullptr), hudUi(nullptr), pauseUi(nullptr),
@@ -606,15 +606,14 @@ DemoApp::~DemoApp() {
 }
 
 void DemoApp::destroy() {
-    inputConnection.disconnect();
     resizeConnection.disconnect();
     stage.reset();
     click.reset();
     audio.reset();
     fontBig.reset();
     font.reset();
-    input.reset();
-    renderer.reset();
+    renderer = nullptr;
+    input = nullptr;
     window.reset();
     clearScenePointers();
 }
@@ -661,19 +660,14 @@ bool DemoApp::create() {
     }
     frameDelayMs = window->vsync() ? 0 : 1;
 
-    renderer = my::Renderer::create(*window);
-    if (!renderer) {
-        std::printf("[demo] renderer: %s\n", SDL_GetError());
-        return false;
-    }
+    renderer = &window->renderer();
+    input = &window->input();
     audio = my::Audio::create();
-    input.reset(new my::Input());
     stage.reset(new my::Stage(*window));
-    if (!audio || !input || !stage) {
+    if (!audio || !stage) {
         std::printf("[demo] subsystem allocation failed\n");
         return false;
     }
-    inputConnection = input->attach(*window);
     bindInput();
 
     const char* fontPath = demoFindFontPath();

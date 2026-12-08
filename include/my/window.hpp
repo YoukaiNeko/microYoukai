@@ -1,7 +1,9 @@
 /* ===========================================================================
- * include/my/window.hpp - SDL 窗口、GL 上下文、输入泵与私有 UI 根
+ * include/my/window.hpp - SDL 窗口、GL 上下文、渲染器、输入泵与私有 UI 根
  *
- * 通过 Window::create 创建；实现细节隐藏在 pimpl 中，公共头文件不依赖 SDL。
+ * 通过 Window::create 创建；Renderer 与 Input 由 Window 自动创建并绑定，
+ * 用户通过 window.renderer() / window.input() 使用。实现细节隐藏在 pimpl 中，
+ * 公共头文件不依赖 SDL。
  * =========================================================================== */
 #ifndef MICRO_YOUKAI_MY_WINDOW_HPP
 #define MICRO_YOUKAI_MY_WINDOW_HPP
@@ -17,6 +19,8 @@ namespace my {
 
 class Ui;
 class UiDispatcher;
+class Renderer;
+class Input;
 
 class Window : public EventTarget {
 public:
@@ -46,6 +50,10 @@ public:
     bool makeCurrent();
     void present();
     bool setFullscreen(bool on);
+
+    /* Window 自动创建并持有渲染器和输入服务；它们与窗口同生命周期。 */
+    Renderer& renderer() const;
+    Input& input() const;
 
     int pixelWidth() const { return pixelWidth_; }
     int pixelHeight() const { return pixelHeight_; }
@@ -99,6 +107,9 @@ private:
     std::unique_ptr<Ui> uiRoot_;
     EventBus events_;
     std::unique_ptr<UiDispatcher> uiDispatcher_;
+    std::unique_ptr<Renderer> renderer_;
+    std::unique_ptr<Input> input_;
+    Connection inputConnection_;
 };
 
 } /* namespace my */

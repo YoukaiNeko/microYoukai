@@ -92,6 +92,7 @@
 		<Unit filename="include/my/renderer.hpp" />
 		<Unit filename="include/my/scene.hpp" />
 		<Unit filename="include/my/stage.hpp" />
+		<Unit filename="include/my/main_loop.hpp" />
 		<Unit filename="include/my/input.hpp" />
 		<Unit filename="include/my/sound.hpp" />
 		<Unit filename="include/my/music.hpp" />
@@ -162,6 +163,9 @@
 			<Option compilerVar="CPP" />
 		</Unit>
 		<Unit filename="src/stage.cpp">
+			<Option compilerVar="CPP" />
+		</Unit>
+		<Unit filename="src/main_loop.cpp">
 			<Option compilerVar="CPP" />
 		</Unit>
 		<Unit filename="src/input.cpp">

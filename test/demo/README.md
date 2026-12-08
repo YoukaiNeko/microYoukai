@@ -1,6 +1,6 @@
 # microYoukai demo
 
-> Version: alpha7.0
+> Version: alpha7.1
 > Status: alpha
 
 This subproject is a normal consumer of the engine. It does **not** compile the
@@ -21,13 +21,14 @@ test\demo\bin\Debug\microYoukai.exe
 
 ## Runtime structure
 
-`demo_app.cpp` assembles the C++ runtime:
+`demo_app.cpp` assembles the C++ runtime. The demo keeps its own loop because
+it implements `--frames` / `--shot`; normal games use `my::mainLoop(stage)`.
 
 ```text
 my::Window
-my::Renderer
-my::Audio
-my::Input          attached to Window UI dispatcher
+├── my::Renderer    owned by Window
+└── my::Input       owned by Window, attached to UI dispatcher
+my::Audio           owned by the app
 my::Stage
 ├── MenuScene      world + scene UI + camera/view
 ├── PlayScene      world + HUD + camera/view

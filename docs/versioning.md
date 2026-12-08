@@ -3,20 +3,20 @@
 ## 1. 当前版本
 
 ```text
-Version: alpha7.0
+Version: alpha7.1
 Status:  alpha
-Number:  0x00070000
+Number:  0x00070100
 ```
 
 公共定义位于 [`include/my/version.hpp`](../include/my/version.hpp)。
 
 ```cpp
 #define MY_VERSION_MAJOR  7
-#define MY_VERSION_MINOR  0
+#define MY_VERSION_MINOR  1
 #define MY_VERSION_PATCH  0
 #define MY_VERSION_STATUS "alpha"
-#define MY_VERSION_STRING "alpha7.0"
-#define MY_VERSION_NUMBER 0x00070000
+#define MY_VERSION_STRING "alpha7.1"
+#define MY_VERSION_NUMBER 0x00070100
 ```
 
 运行时查询：
@@ -85,12 +85,27 @@ alpha7.0 不改变 C++ ABI 目标，但新增：
 - alpha6.0 → alpha7.0 大部分源码兼容；窗口生命周期的旧 `EventType`
   由类型化事件替代，旧的 `onUpdate` 仍可工作。
 
+## 3.2 alpha7.1 新增
+
+alpha7.1 把运行时组装收进引擎：
+
+- `Window` 自动创建并持有 `Renderer` 与 `Input`；
+- `Window::renderer()` / `Window::input()`；
+- `Stage::window()` / `input()` / `renderer()` / 可选 `setAudio(Audio*)`；
+- `my::mainLoop(stage)` 与 `my::runFrame(stage, dt)`；
+- `mainLoop` 自动 `stage.apply()`，用户不再手写主循环；
+- `Renderer::create` 不再对外公开，改由 `Window` 创建；
+- alpha7.0 → alpha7.1 的旧代码需要去掉手工 `Renderer::create` 与
+  `Input::attach`，改用 `window.renderer()` / `window.input()`；
+- 旧的 `onUpdate`、事件、场景 API 仍可工作。
+
 ## 4. 版本历史
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
+| alpha7.1 | 2026-12-08 | Window 自持 Renderer/Input、Stage 运行时访问器、mainLoop/runFrame |
 | alpha7.0 | 2026-12-06 | 实例字段轮询、类型化 EventBus、窗口生命周期事件、onFlush(dt, EventBus&)、Input getVector/ActionEvent |
-| alpha6.0 | 2026-12-05 | 公共 API 全面 C++ 化；RAII/智能指针；C++ 对象模型；XP 二进制保持 |
+| alpha6.0 | 2026-12-05 | 公共 API 全面 C++ 化；RAII/智能指针；C++ 对象模型；保持 XP 二进制兼容性 |
 | alpha5.0 | 2026-11-13 | UI/世界分离；`my_object` 纯类型系统；window 私有 UI 根；scene + stage |
 | alpha4.3 | 2026-11-11 | OpenGL 1.4 固定管线；POT 纹理；XP 手柄修复 |
 | alpha4.1 | 2026-11-07 | 音频子系统；场景栈；音频/输入集成 |

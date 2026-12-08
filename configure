@@ -1,51 +1,42 @@
 #!/bin/sh
-# configure - 检测 SDL2 及扩展库，生成 config.mk
+
+# Generate config.mk
 
 set -e
 
-# 颜色输出
 GREEN='\033[0;32m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
-echo "=== SDL2 项目配置 ==="
-
-# 检查 pkg-config 是否可用
 if ! command -v pkg-config >/dev/null 2>&1; then
-    echo "${RED}错误: 未找到 pkg-config，请安装（例如：sudo apt install pkg-config）${NC}"
+    echo "${RED}ERR: pkg-config not found${NC}"
     exit 1
 fi
 
-# 检测需要的库
 LIBS="sdl2 SDL2_image SDL2_mixer SDL2_ttf"
 MISSING=""
 
 for lib in $LIBS; do
     if pkg-config --exists $lib; then
-        echo "  ✓ $lib"
+        echo "$lib ... YES"
     else
-        echo "  ✗ $lib (未找到)"
+        echo "$lib ... NO"
         MISSING="$MISSING $lib"
     fi
 done
 
 if [ -n "$MISSING" ]; then
-    echo "${RED}错误: 缺少以下库的开发包:${NC} $MISSING"
-    echo "请安装对应的 -dev 包，例如："
-    echo "  sudo apt install libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev"
+    echo "${RED}ERR: packages not found:${NC} $MISSING"
     exit 1
 fi
 
-# 获取编译和链接参数
 CFLAGS=$(pkg-config --cflags $LIBS)
 LDFLAGS=$(pkg-config --libs $LIBS)
 
-# 生成 config.mk
 cat > config.mk <<EOF
-# 由 configure 自动生成，请勿手动编辑
+
 CPPFLAGS += $CFLAGS
 LDFLAGS += $LDFLAGS
 EOF
 
-echo "${GREEN}配置成功！已生成 config.mk${NC}"
-echo "现在可以运行 'make' 进行编译"
+echo "${GREEN}done.${NC}"

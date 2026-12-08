@@ -1,6 +1,8 @@
 /src/test/
 /test/demo/obj/
 /test/demo/bin/
+/test/humanization/bin 
+/test/humanization/obj 
 /obj/
 /lib/
 /.idea/

@@ -1,8 +1,8 @@
 # 状态、事件与输入
 
-> Version: alpha7.0
+> Version: alpha7.1
 
-alpha7.0 把“边沿事件”和“电平状态”分开：
+alpha7.x 把“边沿事件”和“电平状态”分开：
 
 - **事件**：关闭窗口、窗口缩放、W 按下/松开、受到伤害、敌人被击败；
 - **状态**：窗口是否有焦点、W 是否持续按住、HP、速度；在 `onFlush` 或
@@ -175,11 +175,10 @@ void setEventFn(CameraViewEventFn fn);
 
 ## 7. 输入映射
 
-`Input` 挂在窗口 UI 派发器的通知链上，同时订阅窗口焦点/指针/手柄插拔：
+`Window` 自动创建 `Input` 并挂到 UI 派发器/窗口事件：
 
 ```cpp
-my::Input input;
-my::Connection node = input.attach(*window);
+my::Input& input = window->input();
 
 input.bindKey("move_left", SDLK_a);
 input.bindKey("move_left", SDLK_LEFT);
@@ -192,7 +191,9 @@ input.bindKey("move_down", SDLK_DOWN);
 input.bindKey("jump", SDLK_SPACE);
 input.bindKey("pause", SDLK_ESCAPE);
 
+// mainLoop/runFrame 已经调用 beginFrame；只有自定义循环才需要这一行。
 input.beginFrame();
+
 my::Vec2 dir = input.getVector(
     "move_left", "move_right", "move_up", "move_down");
 bool fire = input.pressed("jump");

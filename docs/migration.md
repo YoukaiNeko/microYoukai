@@ -38,7 +38,7 @@ alpha6.0 是破坏性 API 变更：公共头文件不再提供 `my_*` C 函数�
 | `my_scene_new()` + `my_scene_destroy()` | `std::make_unique<Scene>(...)`，交给 `Stage` |
 | `my_stage_replace(stage, scene)` | `stage.replace(std::move(scene))` |
 | `my_object_listen()` + `my_object_unlisten()` | `Connection c = obj.listen(...)`，析构自动摘除 |
-| `my_input_attach()` + `my_input_detach()` | `Connection c = input.attach(window)` |
+| `my_input_attach()` + `my_input_detach()` | `my::Input& input = window.input()`（Window 自动 attach） |
 | `my_texture_get/put` | `std::shared_ptr<Texture>` |
 | `my_font_get/put` | `std::shared_ptr<Font>` |
 | `my_sound_get/put` | `std::shared_ptr<Sound>` |
@@ -88,19 +88,23 @@ public:
 };`
 
 ## 5. 创建与销毁
-`cpp
+
+```cpp
 auto window = my::Window::create("game", 800, 600);
-auto renderer = my::Renderer::create(*window);
+if (!window) {
+    return 1;
+}
+
 my::Stage stage(*window);
-
 stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
-stage.apply();
 
-// 退出：stage → renderer → window`
+// 退出：stage → window；Renderer/Input 随 Window 释放
+return my::mainLoop(stage);
+```
 
-`Window::create` / `Renderer::create` / `Audio::create` 失败返回空指针，
-原因在 `SDL_GetError()`；其余对象通过构造函数创建，不抛异常
-（构建使用 `-fno-exceptions`）。
+`Window::create` / `Audio::create` 失败返回空指针，原因在 `SDL_GetError()`；
+`Renderer` 与 `Input` 由 `Window` 自动创建，其余对象通过构造函数创建，
+不抛异常（构建使用 `-fno-exceptions`）。
 
 ## 6. 二进制与平台
 
@@ -131,3 +135,31 @@ alpha7.0 是增量升级，alpha6.0 的源码继续可用：
 - 每个 `GameObject` 持有共享 `Input*`，`Scene::flush` 自动绑定；
 - 新增 `Input::getVector` / `ActionEvent`，动作名不写死；
 - `Scene::flush(dt, input)` 由应用每帧调用。
+
+## 9. alpha7.0 → alpha7.1
+
+alpha7.1 把运行时组装收进引擎，旧代码按下面几步简化：
+
+```cpp
+// alpha7.0
+auto renderer = my::Renderer::create(*window);
+my::Input input;
+my::Connection inputNode = input.attach(*window);
+my::Stage stage(*window);
+stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
+stage.apply();
+while (...) { /* 手写主循环 */ }
+
+// alpha7.1
+my::Stage stage(*window);
+stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
+return my::mainLoop(stage);
+```
+
+- `Window` 自动创建并持有 `Renderer` / `Input`，使用
+  `window.renderer()` / `window.input()`；
+- `Renderer::create` 不再公开；
+- `Stage` 提供 `window()` / `input()` / `renderer()` / 可选 `audio()`；
+- `mainLoop(stage)` 自动 apply、输入泵、更新、渲染与 present；
+- 需要自定义循环时改用 `runFrame(stage, dt)`；
+- `stage.apply()` 仍可手动调用，但 `mainLoop` 会自动处理。

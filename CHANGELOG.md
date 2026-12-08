@@ -1,7 +1,32 @@
 # Changelog
 
-本文件记录面向用户的版本变更。格式参考 Keep a Changelog，版本号遵循
-[docs/versioning.md](docs/versioning.md)。
+## [alpha7.1] - 2026-12-08
+
+### Added
+
+- `Window` 自动创建并持有 `Renderer` 与 `Input`；新增
+  `Window::renderer()` / `Window::input()`；
+- `Stage::window()` / `Stage::input()` / `Stage::renderer()`；
+- `Stage::setAudio(Audio*)` / `Stage::audio()`：可选、非拥有音频指针；
+  `mainLoop` 每帧自动调用 `audio.update()`；
+- `my/main_loop.hpp`：`my::mainLoop(stage, maxFrames = 0)` 与
+  `my::runFrame(stage, dt)`；
+- `mainLoop` 自动执行 `stage.apply()`、输入泵、场景 update/flush/
+  updateCameras、UI 布局、渲染、present、关闭检测和帧末 apply；
+- `178` 项 `--autotest` 检查。
+
+### Changed
+
+- 用户运行时简化为：创建 Window → 绑定 Input → 创建 Stage → 设置根场景 →
+  `my::mainLoop(stage)`；
+- `Renderer::create` 不再对外公开，由 `Window` 在 GL 上下文有效期内创建、
+  持有和销毁；
+- `Window::shutdown()` 按 Input → Renderer → UI/事件 → GL/窗口的顺序释放；
+- 版本号更新为 `alpha7.1`（`0x00070100`）。
+
+### Removed
+
+- 用户侧手写的 Renderer 创建、Input attach 与默认主循环样板代码。
 
 ## [alpha7.0] - 2026-12-06
 
@@ -303,6 +328,5 @@
 - 音频组/场景组：离开场景时只停止该组的声音。
 - 任意采样点循环与双音乐交叉淡化。
 - 2D 定位、距离衰减与 listener。
-- 离屏 FBO 与场景纹理合成。
 - 可替换场景渲染 pass。
 - 场景转场辅助 API。

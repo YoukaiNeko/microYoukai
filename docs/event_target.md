@@ -1,8 +1,8 @@
 # 事件目标与所有权
 
-> Version: alpha7.0
+> Version: alpha7.1
 
-alpha7.0 删除了 C 时代的 `my::Object` 类型系统：没有 `typeName()`、没有
+alpha7.x 删除了 C 时代的 `my::Object` 类型系统：没有 `typeName()`、没有
 手动 vtable、没有 `magic`、引用计数和首成员继承。现在只剩一个很薄的
 `my::EventTarget`，职责是“接收事件”：
 
@@ -115,14 +115,13 @@ ui.emplace<my::UiLabel>(font, "Hello", 10.0, 10.0);
 
 `Scene` 以 `unique_ptr` 拥有 world，以 `shared_ptr` 拥有 UI 层；`Camera`
 是 world 的子节点，`CameraView` 由场景 UI 拥有；`Stage` 以
-`unique_ptr` 拥有场景；`Window` 拥有 UI 根与派发器。
+`unique_ptr` 拥有场景；`Window` 拥有 UI 根、派发器、Renderer 与 Input。
 应用只需保证声明顺序：
 
 ```cpp
-auto window = my::Window::create(...);   // 先声明
-auto renderer = my::Renderer::create(*window);
+auto window = my::Window::create(...);   // 先声明，自动创建 Renderer/Input
 my::Stage stage(*window);                // 后声明
-// 析构逆序：stage -> renderer -> window
+// 析构逆序：stage -> window（Renderer/Input 随 window 释放）
 ```
 
 ## 6. 不再提供的能力

@@ -279,6 +279,15 @@ int run_autotest() {
     my::Ui& root = app.window->uiRoot();
 
     check(app.audio != nullptr, "audio subsystem object created");
+    check(app.renderer == &app.window->renderer(),
+          "window owns its renderer");
+    check(app.input == &app.window->input(), "window owns its input");
+    check(&app.stage->window() == app.window.get(),
+          "stage points at the window");
+    check(&app.stage->input() == app.input,
+          "stage proxies the window input");
+    check(&app.stage->renderer() == app.renderer,
+          "stage proxies the window renderer");
     check(app.input->actionCount() > 0, "input actions are bound");
     check(!app.input->down("move_x"), "input action starts released");
     check(!app.window->textInputEnabled(),
@@ -736,6 +745,11 @@ int run_autotest() {
         check(!app.window->pointerInside(), "pointer leave state is polled");
         pointer.disconnect();
     }
+
+    check(my::runFrame(*app.stage, 1.0 / 60.0),
+          "runFrame renders one frame");
+    check(my::mainLoop(*app.stage, 1) == 0,
+          "mainLoop runs a bounded frame");
 
     {
         int closeEvents = 0;

@@ -1,19 +1,21 @@
-# 应用运行时：Window + Renderer + Stage + Scene
+# 应用运行时：Window + Stage + mainLoop
 
-> Version: alpha7.0
+> Version: alpha7.1
 
-alpha7.0 的运行时由应用显式组装，全部对象使用 C++ RAII：
+alpha7.1 的运行时由 `Window` 与 `Stage` 组装，全部对象使用 C++ RAII：
 
 ```text
-my::Window       SDL 窗口、GL 上下文、像素 UI 输入泵、私有 UI 根
-my::Renderer     OpenGL 1.4 固定管线
-my::Stage        场景栈，独占 Scene
+my::Window       SDL 窗口、GL 上下文、Renderer、Input、UI 根
+my::Renderer     由 Window 自动创建，OpenGL 1.4 固定管线
+my::Input        由 Window 自动创建，键鼠/手柄 -> 具名动作
+my::Stage        场景栈 + Window* + 可选 Audio*
 my::Scene        场景上下文（world + UI 层 + camera + view）
-my::Input        键鼠/手柄 -> 具名动作
-my::Audio        音频设备与混音器
+my::mainLoop     默认输入/更新/渲染/present 循环
+my::Audio        可选音频设备与混音器
 ```
 
-demo 的 [`test/demo/demo_app.cpp`](../test/demo/demo_app.cpp) 是完整示例。
+demo 的 [`test/demo/demo_app.cpp`](../test/demo/demo_app.cpp) 是高级示例；
+最小示例见 [`test/humanization/main.cpp`](../test/humanization/main.cpp)。
 
 ## 1. 创建顺序
 
@@ -22,25 +24,25 @@ auto window = my::Window::create("game", 800, 600);
 if (!window) {
     return 1;
 }
-auto renderer = my::Renderer::create(*window);
-if (!renderer) {
-    return 1;
-}
-my::Stage stage(*window);
-my::Input input;
-my::Connection inputNode = input.attach(*window);
-auto audio = my::Audio::create();
 
+window->input().bindKeyPair("move_x", SDLK_a, SDLK_d);
+window->input().bindKeyPair("move_y", SDLK_s, SDLK_w);
+
+my::Stage stage(*window);
 stage.replace(std::unique_ptr<my::Scene>(new MainScene(*window)));
-stage.apply();
+
+return my::mainLoop(stage);
 ```
 
 注意：
 
+- `Window::create` 自动创建 Renderer 与 Input；用户不再调用
+  `Renderer::create` 或 `Input::attach`；
 - `Window` 私有持有 `Ui` 根；场景 UI 层在 `Scene::enter()` attach、
   `leave()` detach；
 - `Stage::push/replace` 接收 `unique_ptr`，成功即接管；失败时场景被销毁；
-- `Stage::apply()` 之前不修改栈，UI/输入/渲染仍看到旧场景。
+- `mainLoop` 会先 `stage.apply()`，所以用户不必手动调用；
+- 需要音频时：`stage.setAudio(audio.get())`，`mainLoop` 每帧自动 update。
 
 ## 2. 场景内容
 
@@ -67,7 +69,10 @@ public:
 
 ## 3. 每帧顺序
 
+`my::mainLoop(stage)` 内部等价于：
+
 ```text
+stage.apply()
 input.beginFrame()
 window.pump()
 for each scene:
@@ -75,7 +80,7 @@ for each scene:
     if scene.active():
         scene.flush(dt, input)       // 每个 GameObject onFlush
         scene.updateCameras(dt)
-audio.update()
+if stage.audio(): audio.update()
 window.uiRoot().update()
 
 renderer.begin(clear = true)
@@ -83,7 +88,6 @@ for each scene bottom -> top:
     for each view in scene.views():
         if view.world:
             view.beginRender(renderer, clear = first)
-            optional grid/axes
             view.drawWorld(renderer)
             view.endRender(renderer)
 renderer.drawUi(window.uiRoot())
@@ -91,12 +95,28 @@ renderer.end()
 window.present()
 
 stage.apply()          // 帧末切换
+UI focus = top scene 的 view
+```
+
+`mainLoop(stage, maxFrames)` 的 `maxFrames > 0` 时运行指定帧数后返回，
+用于测试或截图前的准备。需要完全自定义每帧流程时使用：
+
+```cpp
+while (!window->shouldClose()) {
+    if (!my::runFrame(stage, 1.0 / 60.0)) {
+        return 1;
+    }
+    // 自定义截图/统计/固定步长逻辑
+}
 ```
 
 ## 4. 绘制世界与 UI
 
+`mainLoop` 已经包含以下绘制流程；自定义 `runFrame` 之外的循环时可以直接用：
+
 ```cpp
-renderer->begin(true);
+my::Renderer& renderer = window->renderer();
+renderer.begin(true);
 
 bool firstWorld = true;
 for (int i = 0; i < stage.count(); ++i) {
@@ -105,16 +125,16 @@ for (int i = 0; i < stage.count(); ++i) {
         if (view == nullptr || view->world() == nullptr) {
             continue;
         }
-        if (!view->beginRender(*renderer, firstWorld)) {
+        if (!view->beginRender(renderer, firstWorld)) {
             continue;
         }
-        view->drawWorld(*renderer);
-        view->endRender(*renderer);
+        view->drawWorld(renderer);
+        view->endRender(renderer);
         firstWorld = false;
     }
 }
-renderer->drawUi(window->uiRoot());
-renderer->end();
+renderer.drawUi(window->uiRoot());
+renderer.end();
 window->present();
 ```
 
@@ -125,12 +145,12 @@ window->present();
 ## 5. 输入
 
 ```cpp
+my::Input& input = window->input();   // Window 自动 attach
+
 input.bindKeyPair("move_x", SDLK_a, SDLK_d);
 input.bindKeyPair("move_y", SDLK_s, SDLK_w);
 input.bindKey("pause", SDLK_ESCAPE);
 input.bindGamepadAxis("move_x", SDL_CONTROLLER_AXIS_LEFTX, false);
-
-my::Connection node = input.attach(*window);
 ```
 
 每个场景的 `CameraView` 把 UI 指针事件换算成世界坐标，再交给应用层路由：

@@ -1,6 +1,6 @@
 # microYoukai 文档索引
 
-本目录包含 alpha7.0 的用户文档、API 参考和工程规范。
+本目录包含 alpha7.1 的用户文档、API 参考和工程规范。
 
 | 读者 | 建议入口 |
 |---|---|
@@ -16,7 +16,7 @@
 
 | 文档 | 类型 | 内容 |
 |---|---|---|
-| [game.md](game.md) | 指南 | Window/Renderer/Stage/Scene 运行时、主循环、UI、输入、释放顺序 |
+| [game.md](game.md) | 指南 | Window/Stage/mainLoop 运行时、UI、输入、释放顺序 |
 | [scene.md](scene.md) | 指南 | Scene 上下文、Stage、modal/additive、场景 UI 层、多相机 |
 | [api.md](api.md) | 参考 | C++ 类、所有权、事件、输入、纹理、UI、示例 |
 | [migration.md](migration.md) | 迁移 | C API → C++ API 命名/所有权对照 |
@@ -26,24 +26,24 @@
 | [event_target.md](event_target.md) | 设计说明 | EventTarget、树所有权、监听器、共享资源 |
 | [events.md](events.md) | 设计说明 | 状态/事件分离、世界/UI 派发器、EventBus、输入映射 |
 | [testing.md](testing.md) | 工程规范 | 构建矩阵、测试分层、XP 二进制检查 |
-| [versioning.md](versioning.md) | 工程规范 | 版本号规则、兼容性策略、alpha7.0 状态 |
+| [versioning.md](versioning.md) | 工程规范 | 版本号规则、兼容性策略、alpha7.1 状态 |
 | [style.md](style.md) | 工程规范 | C++ 命名、所有权注释、错误处理、Markdown 规范 |
 | [CHANGELOG.md](../CHANGELOG.md) | 变更记录 | 版本历史、已修复问题与计划项 |
 
 ## 版本
 
-当前版本：`alpha7.0`。
+当前版本：`alpha7.1`。
 
 ```cpp
-MY_VERSION_STRING   // "alpha7.0"
-MY_VERSION_NUMBER   // 0x00070000
+MY_VERSION_STRING   // "alpha7.1"
+MY_VERSION_NUMBER   // 0x00070100
 my::versionString()
 my::versionNumber()
 ```
 
 变更记录见 [CHANGELOG.md](../CHANGELOG.md)。
 
-## alpha7.0 阅读顺序
+## alpha7.1 阅读顺序
 
 1. [game.md](game.md)：应用如何组装运行时；
 2. [scene.md](scene.md)：场景上下文与 stage；
