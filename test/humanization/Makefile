@@ -1,14 +1,24 @@
 # =============================================================================
 # microYoukai humanization subproject (C++)
 #
-# Links against the engine static library:
-#   ../../lib/<cfg>/libmicroYoukai.a
+# Builds its own executable only. It does not drive the engine build, and it
+# does not use the SDK inside win32sdk/: the only external inputs are the
+# engine packages produced by the project root:
+#   ../../build/<cfg>/include   engine + dependency headers
+#   ../../build/<cfg>/lib       libmicroYoukai.a + dependency import libraries
+#   ../../build/<cfg>/bin       dependency runtime files (copied next to the exe)
+# The MinGW compiler is the only thing still taken from win32sdk/.
+#
+# Every configuration directory is a self-contained, runnable package:
+#   test/humanization/build/<cfg>/bin/   microYoukai.exe + dependency runtime
+#   test/humanization/build/<cfg>/obj/   object files
 # =============================================================================
 
 .DEFAULT_GOAL := all
 
-ROOT := $(patsubst %/,%,$(abspath ../..))
-APP  := microYoukai
+ROOT  := $(patsubst %/,%,$(abspath ../..))
+APP   := microYoukai
+BUILD := build
 
 ifeq ($(OS),Windows_NT)
   HOST_PLATFORM := windows
@@ -21,20 +31,16 @@ ifeq ($(filter $(PLATFORM),windows posix),)
   $(error unsupported PLATFORM '$(PLATFORM)': use PLATFORM=windows or PLATFORM=posix)
 endif
 
-SRC    := main.cpp
-OBJDIR := obj
-INCDIR := $(ROOT)/include
-LIBDIR := $(ROOT)/lib
-BINDIR := $(CURDIR)/bin
+SRC := main.cpp
 
 CC ?= cc
 CXX ?= c++
 LD := $(CXX)
 
-CPPFLAGS += -I$(INCDIR) -MMD -MP
+CPPFLAGS += -MMD -MP
 CXXFLAGS += -std=gnu++14 -Wall -Wextra -fno-exceptions -fno-rtti
 
-# Release demo is a GUI subsystem executable on Windows (no console window).
+# Release build is a GUI subsystem executable on Windows (no console window).
 GUI_LDFLAGS :=
 
 # Recursive, so the platform blocks below can append -D_WIN32_WINNT / -DWINVER.
@@ -43,6 +49,9 @@ CXXFLAGS_RELEASE = $(CXXFLAGS) -O2
 
 # -----------------------------------------------------------------------------
 # Windows / MinGW
+#
+# Only the compiler is taken from win32sdk/; headers, libraries and runtime
+# files come from the engine package in build/<cfg>/.
 # -----------------------------------------------------------------------------
 ifeq ($(PLATFORM),windows)
   EXE    := .exe
@@ -55,22 +64,10 @@ ifeq ($(PLATFORM),windows)
 
   export PATH := $(MINGW);$(PATH)
 
-  CPPFLAGS += -I$(SDKDIR)/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/include \
-              -I$(SDKDIR)/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/include/SDL2 \
-              -I$(SDKDIR)/SDL2_image-2.0.5/i686-w64-mingw32/include \
-              -I$(SDKDIR)/SDL2_ttf-2.0.18/i686-w64-mingw32/include \
-              -I$(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/include \
-              -I$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/include
-
   CXXFLAGS += -D_WIN32_WINNT=0x0501 -DWINVER=0x0501
 
   LDFLAGS += -Wl,--major-subsystem-version,5 -Wl,--minor-subsystem-version,1 \
-             -static-libgcc -static-libstdc++ \
-             -L$(SDKDIR)/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/SDL2_image-2.0.5/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/SDL2_ttf-2.0.18/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/lib \
-             -L$(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/lib
+             -static-libgcc -static-libstdc++
 
   GUI_LDFLAGS := -mwindows
 
@@ -78,28 +75,19 @@ ifeq ($(PLATFORM),windows)
                    -lSDL2_mixer -lintl -liconv -lopengl32 -luser32 -lgdi32 \
                    -lwinmm -ldxguid
 
-  SDL2_BINDIR       := $(SDKDIR)/SDL2-devel-2.0.22-mingw/SDL2-2.0.22/i686-w64-mingw32/bin
-  SDL2_IMAGE_BINDIR := $(SDKDIR)/SDL2_image-2.0.5/i686-w64-mingw32/bin
-  SDL2_TTF_BINDIR   := $(SDKDIR)/SDL2_ttf-2.0.18/i686-w64-mingw32/bin
-  SDL2_MIXER_BINDIR := $(SDKDIR)/SDL2_mixer-2.0.4/i686-w64-mingw32/bin
-  GETTEXT_BINDIR    := $(SDKDIR)/gettext1.0-iconv1.19-shared-32-dev-gcc/bin
-
-  BUILDTMP := $(OBJDIR)/tmp
+  BUILDTMP := $(BUILD)/tmp
   export TMP  := $(subst /,\,$(abspath $(BUILDTMP)))
   export TEMP := $(TMP)
 
   MKDIRP = cmd /c if not exist "$(subst /,\,$(1))" md "$(subst /,\,$(1))"
   RMDIRP = cmd /c if exist "$(subst /,\,$(1))" rd /s /q "$(subst /,\,$(1))"
-  COPY_DLLS = cmd /c xcopy /y /d /q "$(subst /,\,$(1))\*.dll" "$(subst /,\,$(2))\" >nul
-  COPY_FILE = cmd /c copy /y "$(subst /,\,$(1))" "$(subst /,\,$(2))\" >nul
+  COPY_FILES = cmd /c xcopy /y /d /q "$(subst /,\,$(1))\*" "$(subst /,\,$(2))\" >nul 2>nul
 
-  define stage_runtime_dlls
-	@$(call COPY_DLLS,$(SDL2_BINDIR),$(1))
-	@$(call COPY_DLLS,$(SDL2_IMAGE_BINDIR),$(1))
-	@$(call COPY_DLLS,$(SDL2_TTF_BINDIR),$(1))
-	@$(call COPY_DLLS,$(SDL2_MIXER_BINDIR),$(1))
-	@$(call COPY_FILE,$(GETTEXT_BINDIR)/libintl-8.dll,$(1))
-	@$(call COPY_FILE,$(GETTEXT_BINDIR)/libiconv-2.dll,$(1))
+  # $(1) is this project's configuration directory, $(2) is the engine package
+  # configuration whose runtime files are published next to the executable.
+  define stage_runtime
+	@$(call MKDIRP,$(1)/bin)
+	@$(call COPY_FILES,$(ROOT)/build/$(2)/bin,$(1)/bin)
   endef
 endif
 
@@ -121,49 +109,52 @@ ifeq ($(PLATFORM),posix)
 
   MKDIRP = mkdir -p $(1)
   RMDIRP = rm -rf $(1)
+
+  # $(1) is this project's configuration directory.
+  define stage_runtime
+	@$(call MKDIRP,$(1)/bin)
+  endef
 endif
 
 # -----------------------------------------------------------------------------
 # Outputs
 # -----------------------------------------------------------------------------
-DEBUG_OBJDIR   := $(OBJDIR)/Debug
-RELEASE_OBJDIR := $(OBJDIR)/Release
-DEBUG_BINDIR   := $(BINDIR)/Debug
-RELEASE_BINDIR := $(BINDIR)/Release
+DEBUG_BUILDDIR   := $(BUILD)/Debug
+RELEASE_BUILDDIR := $(BUILD)/Release
+DEBUG_OBJDIR     := $(DEBUG_BUILDDIR)/obj
+RELEASE_OBJDIR   := $(RELEASE_BUILDDIR)/obj
+DEBUG_BINDIR     := $(DEBUG_BUILDDIR)/bin
+RELEASE_BINDIR   := $(RELEASE_BUILDDIR)/bin
 
 DEBUG_OBJ := $(addprefix $(DEBUG_OBJDIR)/,$(SRC:.cpp=.o))
 RELEASE_OBJ := $(addprefix $(RELEASE_OBJDIR)/,$(SRC:.cpp=.o))
 DEBUG_TARGET := $(DEBUG_BINDIR)/$(APP)$(EXE)
 RELEASE_TARGET := $(RELEASE_BINDIR)/$(APP)$(EXE)
 
-DEBUG_LIB := $(LIBDIR)/Debug/lib$(APP).a
-RELEASE_LIB := $(LIBDIR)/Release/lib$(APP).a
+DEBUG_INCDIR := $(ROOT)/build/Debug/include
+RELEASE_INCDIR := $(ROOT)/build/Release/include
+DEBUG_LIBDIR := $(ROOT)/build/Debug/lib
+RELEASE_LIBDIR := $(ROOT)/build/Release/lib
 
-LDLIBS_DEBUG := -L$(LIBDIR)/Debug -lmicroYoukai $(COMMON_LDLIBS)
-LDLIBS_RELEASE := -L$(LIBDIR)/Release -lmicroYoukai $(COMMON_LDLIBS)
+CPPFLAGS_DEBUG := $(CPPFLAGS) -I$(DEBUG_INCDIR) -I$(DEBUG_INCDIR)/SDL2
+CPPFLAGS_RELEASE := $(CPPFLAGS) -I$(RELEASE_INCDIR) -I$(RELEASE_INCDIR)/SDL2
+
+DEBUG_LIB := $(DEBUG_LIBDIR)/lib$(APP).a
+RELEASE_LIB := $(RELEASE_LIBDIR)/lib$(APP).a
+
+LDLIBS_DEBUG := -L$(DEBUG_LIBDIR) -lmicroYoukai $(COMMON_LDLIBS)
+LDLIBS_RELEASE := -L$(RELEASE_LIBDIR) -lmicroYoukai $(COMMON_LDLIBS)
 
 # -----------------------------------------------------------------------------
 # Public targets
 # -----------------------------------------------------------------------------
 all: debug release
 
-debug:
-ifneq ($(LIB_READY),1)
-	$(MAKE) -C $(ROOT) debug
-endif
-	$(MAKE) -f Makefile _debug
+debug: $(DEBUG_TARGET) stage-debug
+release: $(RELEASE_TARGET) stage-release
 
-release:
-ifneq ($(LIB_READY),1)
-	$(MAKE) -C $(ROOT) release
-endif
-	$(MAKE) -f Makefile _release
-
-_debug: $(DEBUG_TARGET)
-	$(call stage_runtime_dlls,$(DEBUG_BINDIR))
-
-_release: $(RELEASE_TARGET)
-	$(call stage_runtime_dlls,$(RELEASE_BINDIR))
+Debug: debug
+Release: release
 
 $(DEBUG_TARGET): $(DEBUG_OBJ) $(DEBUG_LIB) | $(DEBUG_BINDIR)
 	$(LD) -o $@ $(DEBUG_OBJ) $(LDFLAGS) $(LDLIBS_DEBUG)
@@ -172,37 +163,49 @@ $(RELEASE_TARGET): $(RELEASE_OBJ) $(RELEASE_LIB) | $(RELEASE_BINDIR)
 	$(LD) -o $@ $(RELEASE_OBJ) $(LDFLAGS) $(GUI_LDFLAGS) -s $(LDLIBS_RELEASE)
 
 $(DEBUG_OBJDIR)/%.o: %.cpp | $(DEBUG_OBJDIR) $(BUILDTMP)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS_DEBUG) -c $< -o $@
+	$(CXX) $(CPPFLAGS_DEBUG) $(CXXFLAGS_DEBUG) -c $< -o $@
 
 $(RELEASE_OBJDIR)/%.o: %.cpp | $(RELEASE_OBJDIR) $(BUILDTMP)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS_RELEASE) -c $< -o $@
+	$(CXX) $(CPPFLAGS_RELEASE) $(CXXFLAGS_RELEASE) -c $< -o $@
 
+# The engine package is built by the project root, not by this Makefile.
 $(DEBUG_LIB):
-	$(MAKE) -C $(ROOT) debug
+	@echo [humanization] error: $(DEBUG_LIB) is missing
+	@echo [humanization]        build the engine first:  make -C $(ROOT) debug
+	@exit 1
 
 $(RELEASE_LIB):
-	$(MAKE) -C $(ROOT) release
+	@echo [humanization] error: $(RELEASE_LIB) is missing
+	@echo [humanization]        build the engine first:  make -C $(ROOT) release
+	@exit 1
 
 $(DEBUG_OBJDIR) $(RELEASE_OBJDIR) $(DEBUG_BINDIR) $(RELEASE_BINDIR) $(BUILDTMP):
 	@$(call MKDIRP,$@)
+
+# Publish the dependency runtime files next to the executable. Phony, so the
+# package stays complete even when the executable is up to date.
+stage-debug:
+	$(call stage_runtime,$(DEBUG_BUILDDIR),Debug)
+
+stage-release:
+	$(call stage_runtime,$(RELEASE_BUILDDIR),Release)
 
 run: debug
 	$(DEBUG_TARGET)
 
 clean:
-	@$(call RMDIRP,$(OBJDIR))
-	@$(call RMDIRP,$(DEBUG_BINDIR))
-	@$(call RMDIRP,$(RELEASE_BINDIR))
+	@$(call RMDIRP,$(BUILD))
 
 help:
-	@echo microYoukai demo targets
-	@echo   all       build Debug and Release demos
+	@echo microYoukai humanization targets
+	@echo   all       build Debug and Release builds
 	@echo   debug     $(DEBUG_TARGET)
 	@echo   release   $(RELEASE_TARGET)
-	@echo   run       build and run the Debug demo
-	@echo   clean     remove demo objects and binaries
+	@echo   run       build and run the Debug build
+	@echo   clean     remove $(BUILD)/
 	@echo   platform: $(PLATFORM)
+	@echo   engine package: $(ROOT)/build/Debug and .../Release
 
-.PHONY: all debug release _debug _release run clean help
+.PHONY: all debug release Debug Release stage-debug stage-release run clean help
 .DELETE_ON_ERROR:
 -include $(DEBUG_OBJ:.o=.d) $(RELEASE_OBJ:.o=.d)

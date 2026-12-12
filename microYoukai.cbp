@@ -9,8 +9,8 @@
 		<Option compiler="gcc" />
 		<Build>
 			<Target title="Debug">
-				<Option output="test/demo/bin/Debug/microYoukai" prefix_auto="1" extension_auto="1" />
-				<Option object_output="obj/Debug/" />
+				<Option output="build/Debug/bin/microYoukai" prefix_auto="1" extension_auto="1" />
+				<Option object_output="build/Debug/obj/" />
 				<Option type="1" />
 				<Option compiler="gcc" />
 				<Compiler>
@@ -18,8 +18,8 @@
 				</Compiler>
 			</Target>
 			<Target title="Release">
-				<Option output="test/demo/bin/Release/microYoukai" prefix_auto="1" extension_auto="1" />
-				<Option object_output="obj/Release/" />
+				<Option output="build/Release/bin/microYoukai" prefix_auto="1" extension_auto="1" />
+				<Option object_output="build/Release/obj/" />
 				<Option type="0" />
 				<Option compiler="gcc" />
 				<Compiler>
@@ -67,7 +67,6 @@
 			<Add directory="win32sdk/SDL2_ttf-2.0.18/i686-w64-mingw32/lib" />
 			<Add directory="win32sdk/SDL2_mixer-2.0.4/i686-w64-mingw32/lib" />
 			<Add directory="win32sdk/gettext1.0-iconv1.19-shared-32-dev-gcc/lib" />
-			<Add directory="lib/Debug" />
 		</Linker>
 		<Unit filename="Makefile" />
 		<Unit filename="configure" />

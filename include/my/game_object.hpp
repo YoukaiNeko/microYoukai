@@ -56,6 +56,7 @@ public:
      * 局部变换（相对父节点；米/度）
      * ------------------------------------------------------------------ */
     GameObject& setPosition(double x, double y);
+    GameObject& setPosition(Vec2 pos) { return setPosition(pos.x, pos.y); }
     GameObject& setZ(double z);
     GameObject& setRotation(double degrees);
     GameObject& setScale(double sx, double sy);
@@ -65,6 +66,7 @@ public:
     double x() const { return x_; }
     double y() const { return y_; }
     double z() const { return z_; }
+    my::Vec2 getPosition() { return my::Vec2(x(), y()); }
     double rotation() const { return rz_; }
     double scaleX() const { return sx_; }
     double scaleY() const { return sy_; }
@@ -104,7 +106,7 @@ public:
     void worldToLocal(double wx, double wy, double* lx, double* ly);
     bool contains(double wx, double wy);
 
-    /* 每个节点共享同一个 Input 服务指针；onFlush 里直接轮询。 */
+    /* 每个节点共享同一个 Input 服务指针 */
     Input* input() const { return input_; }
     void bindInput(Input* input);
 

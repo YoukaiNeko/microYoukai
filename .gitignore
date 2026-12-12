@@ -1,10 +1,7 @@
 /src/test/
-/test/demo/obj/
-/test/demo/bin/
-/test/humanization/bin 
-/test/humanization/obj 
-/obj/
-/lib/
+/build/
+/test/demo/build/
+/test/humanization/build/
 /.idea/
+/.vscode/
 /win32sdk/
-

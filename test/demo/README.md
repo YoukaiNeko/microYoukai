@@ -3,21 +3,31 @@
 > Version: alpha7.1
 > Status: alpha
 
-This subproject is a normal consumer of the engine. It does **not** compile the
-engine sources; it includes `../../include` and links:
+This subproject is a normal consumer of the engine package. It does **not**
+compile the engine sources, and it does not read the SDK in `win32sdk/` (only
+the MinGW compiler comes from there). All inputs come from the engine package:
 
 ```text
-../../lib/<Debug|Release>/libmicroYoukai.a
+../../build/<Debug|Release>/include   engine + dependency headers
+../../build/<Debug|Release>/lib       libmicroYoukai.a + dependency libraries
+../../build/<Debug|Release>/bin       dependency runtime files
 ```
 
 ## Build
 
-From the repository root:
+Build the engine package first (from the repository root), then this
+subproject. Each configuration gets its own runnable directory: the executable
+plus every dependency runtime file (DLLs and their `LICENSE.*.txt`).
 
 ```bat
-win32sdk\MinGW\bin\mingw32-make.exe demo
-test\demo\bin\Debug\microYoukai.exe
+win32sdk\MinGW\bin\mingw32-make.exe all
+test\demo\build.bat
+test\demo\build\Debug\bin\microYoukai.exe
 ```
+
+When engine headers or sources change, rebuild the package in the repository
+root first (it refreshes `build/<cfg>/{include,lib,bin}`), then rebuild this
+subproject.
 
 ## Runtime structure
 

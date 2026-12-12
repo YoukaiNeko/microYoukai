@@ -3,7 +3,7 @@
 
 > Version: alpha7.1
 > Status: alpha
-> Target: Windows XP+ / POSIX
+> Target: Windows Xp+ / POSIX
 > Language: C++14 (`namespace my`)
 
 microYoukai 是我从 2026 年初就想开始写的一个游戏引擎，依稀记得故事的开始是我在一台安装了Windows XP 32 位系统的低配 ThinkPad r60e 上用 Code::Blocks 和 GCC 5 写了一个可以同时在 Windows NT 和 POSIX 系统下正常编译的项目，面对自己搓出来的极致兼容性的可谓是大为欣喜。然后就一点一点堆代码，也历经了不少次的重构，后来把主要开发平台换到我的一台台式机之后也没有改变这个极致的兼容性，后来用了 DeepSeek 来构建这个项目显著的提高了进展。然而我垮在了 DeepSeek 前面，因为这个纯 C 语言看上去实在是太曲折了。我为了让代码不那么难懂，在最近换成了 C++。诚然 C++ 谈不上简单，但是代码确实比 Linux Kernel 风格的面对对象的 C 语言简单易懂多了。顺便一提，编译的场景也是蔚为壮观（笑）
@@ -12,11 +12,13 @@ microYoukai 是我从 2026 年初就想开始写的一个游戏引擎，依稀�
 
 高二学业不易，更新缓慢是常态，有意合作者请发送邮件至 fly2theluna@hotmail.com - 2026/12/9 零点 家中小记
 
+其实是因为还不熟悉多人的 Git 工作流而不敢在社媒找人一起干（汗
+
 
 microYoukai 是一个使用 C++ 编写的 2D 游戏引擎，基于 SDL2 与 OpenGL 1.4+。
 alpha7.1 在 alpha7.0 的事件/轮询模型上，把之前要自己写的mainLoop也收进了引擎：
 
-- **Window 自持服务**：`Window::create()` 自动创建 Renderer 与 Input，
+- **Window 自动渲染/处理输入**：`Window::create()` 自动创建 Renderer 与 Input，
   用户通过 `window->renderer()` / `window->input()` 使用；
 - **默认主循环**：组装 Stage 与根场景后直接 `my::mainLoop(stage)`，
   不再手写输入泵、更新、渲染、present 与 scene apply；
@@ -278,12 +280,45 @@ stage.apply();                                  // 帧末统一应用
 
 ## 构建
 
+引擎本体只负责静态库，产出的是可以直接打包上传 GitHub Release 的目录：
+
+```text
+build/Debug/{lib,include,bin}
+build/Release/{lib,include,bin}
+```
+
+- `lib/`：`libmicroYoukai.a`，以及依赖库的导入库与静态库
+  （`libSDL2*.dll.a`、`libSDL2*.a`、`libintl.dll.a`、`libiconv.dll.a` 等）；
+- `include/`：公共头文件（`include/`）与依赖库头文件（`SDL2/`、
+  `libintl.h`、`iconv.h` 等）合并后的副本；
+- `bin/`：依赖库运行时的全部文件 —— SDL2 系列 `.dll` 以及随附的
+  `LICENSE.*.txt` 声明文件。
+
+用这个包编译自己的游戏时，只需要它自带的 `include/`、`lib/`、`bin/`：
+
+```bat
+g++ -std=gnu++14 -fno-exceptions -fno-rtti ^
+    -Ibuild\Release\include -Ibuild\Release\include\SDL2 game.cpp ^
+    -Lbuild\Release\lib -lmicroYoukai ^
+    -lmingw32 -lSDL2main -lSDL2 -lSDL2_image -lSDL2_ttf -lSDL2_mixer ^
+    -lintl -liconv -lopengl32 -luser32 -lgdi32 -lwinmm -ldxguid ^
+    -Wl,--major-subsystem-version,5 -Wl,--minor-subsystem-version,1 ^
+    -static-libgcc -static-libstdc++ -o bin\game.exe
+```
+
+（`-I...\include\SDL2` 不能省：引擎头文件里用的是 `<SDL_keycode.h>` 这种写法。）
+
+demo 与 humanization 是独立子项目，各自有 Makefile 和自己的 `build/<cfg>/`，
+只负责编译自己的可执行文件：头文件、链接库和运行期文件全部取自上面的引擎包
+（`build/<cfg>/{include,lib,bin}`），除编译器外不引用 `win32sdk/` 里的任何内容。
+
 Windows（仓库自带 MinGW 与 SDL2）：
 
 ```bat
 cd microYoukai
-.\build.bat demo
-test\demo\bin\Debug\microYoukai.exe
+.\build.bat all                 :: build\Debug + build\Release
+test\demo\build.bat             :: 先有引擎库，再构建 demo
+test\demo\build\Debug\bin\microYoukai.exe
 ```
 
 POSIX：
@@ -291,18 +326,20 @@ POSIX：
 ```sh
 cd microYoukai
 ./configure
-make demo
-./test/demo/bin/Debug/microYoukai
+make all
+make -C test/demo
+./test/demo/build/Debug/bin/microYoukai
 ```
 
 常用目标：
 
 ```text
-build.bat debug / release     静态库
-build.bat demo / demo-all     可执行 demo
-make autotest                 自动测试
-make selftest                 SDL/GL/字体/音频自检
-build.bat clean
+build.bat all / debug / release   引擎包（lib + include + bin）
+build.bat clean                   清空 build\
+make -C test/demo                 demo（Debug + Release）
+make -C test/humanization         humanization
+test\demo\build\Debug\bin\microYoukai.exe --autotest
+test\demo\build\Debug\bin\microYoukai.exe --selftest
 ```
 
 Release demo 在 Windows 下使用 `-mwindows`（GUI 子系统），运行时不创建控制台；
@@ -319,7 +356,7 @@ Release demo 在 Windows 下使用 `-mwindows`（GUI 子系统），运行时不
 可用以下命令复核：
 
 ```bat
-win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
+win32sdk\MinGW\bin\objdump.exe -p test\demo\build\Debug\bin\microYoukai.exe
 ```
 
 应看到 `MajorSubsystemVersion 5`、`MinorSubsystemVersion 1`，且没有
@@ -328,6 +365,8 @@ win32sdk\MinGW\bin\objdump.exe -p test\demo\bin\Debug\microYoukai.exe
 ## 本次 alpha7.1 验证 （DeepSeek辅助）
 
 - 干净构建：Debug / Release 无 warning / error；
+- 构建产物：`build/<cfg>/{lib,include,bin}`，demo 与 humanization 各自的
+  `build/<cfg>/bin/` 都能直接运行；
 - `--autotest`：178 checks，0 failures（Debug 与 Release）；
 - `--selftest`：PASS，0 fail / 0 warn；
 - 26 个公共头文件独立编译通过；

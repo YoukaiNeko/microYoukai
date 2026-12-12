@@ -4,6 +4,8 @@
 
 ### Added
 
+- `Vec2` `Vec3` 数乘以及点乘的运算符支持
+- `GameObject` 支持通过 `Vec2` 直接设置相对坐标
 - `Window` 自动创建并持有 `Renderer` 与 `Input`；新增
   `Window::renderer()` / `Window::input()`；
 - `Stage::window()` / `Stage::input()` / `Stage::renderer()`；
@@ -17,6 +19,14 @@
 
 ### Changed
 
+- 构建布局改为 `build/<Debug|Release>/{lib,include,bin}`：每个配置目录都是
+  可直接打包上传 GitHub Release 的自包含 SDK（静态库 + 依赖库导入库/静态库 +
+  引擎与依赖库头文件 + 依赖运行时文件）；
+- 根 Makefile 只负责生成并打包静态库；demo 与 humanization 各自维护自己的
+  `build/<cfg>/`，只编译自己的可执行文件，头文件/链接库/运行期文件全部取自
+  引擎包 `build/<cfg>/{include,lib,bin}`（除编译器外不引用 `win32sdk/`）；
+- 依赖库 `bin/` 下的全部文件（DLL 与 `LICENSE.*.txt` 声明）随引擎包发布，
+  并复制到各子项目自己的 `build/<cfg>/bin/`；
 - 用户运行时简化为：创建 Window → 绑定 Input → 创建 Stage → 设置根场景 →
   `my::mainLoop(stage)`；
 - `Renderer::create` 不再对外公开，由 `Window` 在 GL 上下文有效期内创建、
